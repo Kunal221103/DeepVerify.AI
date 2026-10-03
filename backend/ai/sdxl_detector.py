@@ -1,81 +1,84 @@
+"""Lazy SDXL image detector used by image and video analysis."""
+
+import logging
+
 import torch
-
 from PIL import Image
+from transformers import AutoImageProcessor, AutoModelForImageClassification
 
-from transformers import (
-    AutoImageProcessor,
-    AutoModelForImageClassification
-)
+from ai.image_batch import predict_image_classification_batch
 
 
+LOGGER = logging.getLogger(__name__)
 MODEL_NAME = "Organika/sdxl-detector"
+DEVICE = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+
+_processor = None
+_model = None
+_load_attempted = False
 
 
-DEVICE = torch.device(
-    "cuda" if torch.cuda.is_available() else "cpu"
-)
+def _load_model():
+    global _processor, _model, _load_attempted
+    if _load_attempted:
+        return _processor, _model
+
+    _load_attempted = True
+    try:
+        LOGGER.info("Loading third image detector (%s)", MODEL_NAME)
+        _processor = AutoImageProcessor.from_pretrained(MODEL_NAME)
+        _model = AutoModelForImageClassification.from_pretrained(MODEL_NAME)
+        _model.to(DEVICE)
+        _model.eval()
+        LOGGER.info("Third image detector ready on %s", DEVICE)
+    except Exception:
+        _processor = None
+        _model = None
+        LOGGER.exception("Third image detector unavailable")
+
+    return _processor, _model
 
 
-print("Loading third image detector...")
-
-processor = AutoImageProcessor.from_pretrained(
-    MODEL_NAME
-)
-
-model = AutoModelForImageClassification.from_pretrained(
-    MODEL_NAME
-)
-
-model.to(DEVICE)
-model.eval()
-
-print("Third model loaded.")
-print("Device:", DEVICE)
-print("Labels:", model.config.id2label)
+def get_sdxl_model_status():
+    if not _load_attempted:
+        return {"state": "not_loaded", "model": MODEL_NAME}
+    if _model is None:
+        return {"state": "unavailable", "model": MODEL_NAME}
+    return {"state": "ready", "model": MODEL_NAME}
 
 
 def predict_sdxl(image_path):
+    processor, model = _load_model()
+    if processor is None or model is None:
+        return None
 
-    image = Image.open(
-        image_path
-    ).convert("RGB")
-
-    inputs = processor(
-        images=image,
-        return_tensors="pt"
-    )
-
-    inputs = {
-        key: value.to(DEVICE)
-        for key, value in inputs.items()
-    }
+    with Image.open(image_path) as source:
+        image = source.convert("RGB")
+    inputs = processor(images=image, return_tensors="pt")
+    inputs = {key: value.to(DEVICE) for key, value in inputs.items()}
 
     with torch.no_grad():
-
-        outputs = model(**inputs)
-
-        probabilities = torch.softmax(
-            outputs.logits,
-            dim=-1
-        )[0]
-
-    predictions = []
+        probabilities = torch.softmax(model(**inputs).logits, dim=-1)[0]
 
     labels = model.config.id2label
-
-    for index, probability in enumerate(
-        probabilities
-    ):
-
-        predictions.append({
-
+    return [
+        {
             "label": labels[index],
+            "confidence": round(float(probability) * 100, 2),
+        }
+        for index, probability in enumerate(probabilities)
+    ]
 
-            "confidence": round(
-                float(probability) * 100,
-                2
-            )
 
-        })
+def predict_sdxl_batch(image_paths, batch_size=4):
+    processor, model = _load_model()
+    if processor is None or model is None:
+        return [None] * len(image_paths)
 
-    return predictions
+    return predict_image_classification_batch(
+        image_paths,
+        processor,
+        model,
+        DEVICE,
+        batch_size=batch_size,
+    )

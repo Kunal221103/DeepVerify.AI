@@ -1,3 +1,5 @@
+import asyncio
+import logging
 import os
 import uuid
 
@@ -7,6 +9,7 @@ from fastapi import (
     File,
     HTTPException
 )
+from starlette.concurrency import run_in_threadpool
 
 from services.analyzer import analyze
 from services.history_manager import save_scan
@@ -22,6 +25,9 @@ router = APIRouter(
     prefix="/api",
     tags=["Scan"]
 )
+
+LOGGER = logging.getLogger(__name__)
+_scan_semaphore = asyncio.Semaphore(1)
 
 
 # ==========================================================
@@ -207,6 +213,14 @@ async def scan(
 
         await file.close()
 
+    if size == 0:
+        if os.path.exists(filepath):
+            os.remove(filepath)
+        raise HTTPException(
+            status_code=400,
+            detail="The uploaded file is empty. Choose a non-empty media file."
+        )
+
 
     # ======================================================
     # RUN ANALYSIS
@@ -214,29 +228,23 @@ async def scan(
 
     try:
 
-        result = analyze(
-            filepath,
-            media_type
-        )
+        async with _scan_semaphore:
+            result = await run_in_threadpool(
+                analyze,
+                filepath,
+                media_type,
+            )
 
     except Exception as exc:
 
-        print()
-        print(
-            "========== SCAN ERROR =========="
-        )
-
-        import traceback
-
-        traceback.print_exc()
-
-        print(
-            "================================"
-        )
+        LOGGER.exception("Analysis failed for scan %s", scan_id)
 
         raise HTTPException(
             status_code=500,
-            detail=f"Analysis failed: {str(exc)}"
+            detail=(
+                "Analysis could not be completed. Check the backend log for "
+                f"scan {scan_id}."
+            )
         ) from exc
 
 
@@ -371,20 +379,19 @@ async def scan(
 
     try:
 
-        report_path = generate_report(
+        report_path = await run_in_threadpool(
+            generate_report,
             scan_id=scan_id,
             original_name=file.filename,
             media_type=media_type,
-            result=result
+            result=result,
         )
 
         result["report"] = report_path
 
     except Exception as exc:
 
-        print(
-            f"PDF generation failed: {exc}"
-        )
+        LOGGER.exception("PDF generation failed for scan %s", scan_id)
 
         result["report"] = None
 
@@ -394,21 +401,20 @@ async def scan(
     # ======================================================
 
     try:
-        save_scan(
+        await run_in_threadpool(
+            save_scan,
             filename=filename,
             original_name=file.filename,
             media_type=media_type,
             filepath=filepath,
-            result=result
+            result=result,
         )
     except Exception as exc:
 
         # History failure should not destroy
         # an otherwise successful scan.
 
-        print(
-            f"Warning: Failed to save history: {exc}"
-        )
+        LOGGER.exception("History save failed for scan %s", scan_id)
 
 
     # ======================================================

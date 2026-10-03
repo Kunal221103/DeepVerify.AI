@@ -4,9 +4,27 @@ import {
 } from "lucide-react";
 
 import { Link } from "react-router-dom";
+import useSystemHealth from "../../hooks/useSystemHealth";
 
 
 export default function Navbar() {
+    const { health, loading } = useSystemHealth();
+    const apiOnline = health?.status === "healthy";
+    const statusText = loading
+        ? "Checking API"
+        : apiOnline
+            ? "API Connected"
+            : "API Unavailable";
+    const statusTone = loading
+        ? "border-blue-500/10 bg-blue-500/5"
+        : apiOnline
+            ? "border-emerald-500/10 bg-emerald-500/5"
+            : "border-rose-500/10 bg-rose-500/5";
+    const labelTone = loading
+        ? "text-blue-400"
+        : apiOnline
+            ? "text-emerald-400"
+            : "text-rose-400";
 
     return (
 
@@ -103,33 +121,32 @@ export default function Navbar() {
                     gap-3
                 ">
 
-                    <div className="
+                    <div className={`
                         hidden
                         items-center
                         gap-2
                         rounded-xl
                         border
-                        border-emerald-500/10
-                        bg-emerald-500/5
                         px-3
                         py-2
                         sm:flex
-                    ">
+                        ${statusTone}
+                    `}>
 
                         <Activity
                             size={14}
-                            className="text-emerald-400"
+                            className={loading ? "animate-pulse" : ""}
                         />
 
 
-                        <span className="
+                        <span className={`
                             text-[10px]
                             font-semibold
                             uppercase
                             tracking-wider
-                            text-emerald-400
-                        ">
-                            System Online
+                            ${labelTone}
+                        `}>
+                            {statusText}
                         </span>
 
                     </div>

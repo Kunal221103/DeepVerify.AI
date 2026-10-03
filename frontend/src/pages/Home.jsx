@@ -5,7 +5,6 @@ import {
     Activity,
     AlertTriangle,
     ArrowRight,
-    CheckCircle2,
     FileVideo,
     ScanFace,
     ShieldCheck,
@@ -13,6 +12,7 @@ import {
 } from "lucide-react";
 
 import Layout from "../components/Layout/Layout";
+import SystemStatus from "../components/Dashboard/SystemStatus";
 import { getHistory } from "../services/historyService";
 
 
@@ -296,82 +296,7 @@ export default function Home() {
                             SYSTEM STATUS
                         ================================================== */}
 
-                        <section className="rounded-3xl border border-slate-800 bg-slate-900 p-6">
-
-                            <div className="flex items-center gap-2">
-
-                                <Activity
-                                    size={19}
-                                    className="text-blue-400"
-                                />
-
-                                <h2 className="text-xl font-semibold">
-                                    System Status
-                                </h2>
-
-                            </div>
-
-
-                            <div className="mt-6 space-y-3">
-
-                                <StatusRow
-                                    label="Image Detection"
-                                    status="Operational"
-                                />
-
-                                <StatusRow
-                                    label="Video Detection"
-                                    status="Operational"
-                                />
-
-                                <StatusRow
-                                    label="Audio Detection"
-                                    status="Operational"
-                                />
-
-                                <StatusRow
-                                    label="Lip-Sync Analysis"
-                                    status="Operational"
-                                />
-
-                                <StatusRow
-                                    label="Report Engine"
-                                    status="Operational"
-                                />
-
-                            </div>
-
-
-                            <div className="mt-6 rounded-2xl border border-emerald-500/20 bg-emerald-500/5 p-4">
-
-                                <div className="flex items-center gap-3">
-
-                                    <div className="rounded-xl bg-emerald-500/10 p-2">
-
-                                        <CheckCircle2
-                                            size={20}
-                                            className="text-emerald-400"
-                                        />
-
-                                    </div>
-
-                                    <div>
-
-                                        <p className="font-medium text-emerald-300">
-                                            All systems operational
-                                        </p>
-
-                                        <p className="mt-1 text-xs text-slate-500">
-                                            Detection pipeline is ready.
-                                        </p>
-
-                                    </div>
-
-                                </div>
-
-                            </div>
-
-                        </section>
+                        <SystemStatus />
 
                     </div>
 
@@ -598,7 +523,7 @@ function RecentScan({
                     </span>
 
                     <span>
-                        {score !== undefined
+                        {score != null && Number.isFinite(Number(score))
                             ? `${Number(score).toFixed(2)}%`
                             : "No score"}
                     </span>
@@ -653,38 +578,6 @@ function VerdictBadge({
         >
             {verdict}
         </span>
-    );
-}
-
-
-// ============================================================
-// STATUS
-// ============================================================
-
-function StatusRow({
-    label,
-    status
-}) {
-
-    return (
-
-        <div className="flex items-center justify-between rounded-xl bg-slate-950/70 px-4 py-3">
-
-            <span className="text-sm text-slate-400">
-                {label}
-            </span>
-
-            <div className="flex items-center gap-2">
-
-                <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
-
-                <span className="text-xs font-medium text-emerald-400">
-                    {status}
-                </span>
-
-            </div>
-
-        </div>
     );
 }
 

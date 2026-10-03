@@ -174,7 +174,7 @@ export default function RecentActivity({
                                             </span>
 
 
-                                            {scan.score !== undefined && (
+                                            {scan.score != null && Number.isFinite(Number(scan.score)) && (
 
                                                 <>
 

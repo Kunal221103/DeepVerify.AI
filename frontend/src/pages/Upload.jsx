@@ -1,9 +1,9 @@
-import { useEffect, useState } from "react";
-import { AnimatePresence, motion } from "framer-motion";
+import { useState } from "react";
 import { useNavigate } from "react-router-dom";
-
+import { AnimatePresence, motion } from "framer-motion";
 import {
     CheckCircle2,
+    AlertTriangle,
     FileAudio,
     FileImage,
     FileVideo,
@@ -15,7 +15,7 @@ import {
 
 import Layout from "../components/Layout/Layout";
 import UploadBox from "../components/UploadBox";
-import api from "../services/api";
+import { scanMedia as submitScan } from "../services/scanService";
 
 
 export default function Upload() {
@@ -24,6 +24,7 @@ export default function Upload() {
 
     const [file, setFile] = useState(null);
     const [loading, setLoading] = useState(false);
+    const [error, setError] = useState("");
 
 
     // ==========================================================
@@ -33,9 +34,29 @@ export default function Upload() {
     const scanMedia = async () => {
 
         if (!file) {
+            setError("Choose an image, audio, or video file before scanning.");
+            return;
+        }
 
-            alert("Please select a file.");
+        const extension = file.name.split(".").pop()?.toLowerCase();
+        const supportedExtensions = new Set([
+            "mp4", "avi", "mov", "mkv", "webm",
+            "wav", "mp3", "m4a",
+            "jpg", "jpeg", "png", "webp",
+        ]);
 
+        if (!supportedExtensions.has(extension)) {
+            setError("This file type is not supported. Choose a supported image, audio, or video file.");
+            return;
+        }
+
+        if (!file.size) {
+            setError("This file is empty. Choose a non-empty media file.");
+            return;
+        }
+
+        if (file.size > 200 * 1024 * 1024) {
+            setError("The maximum upload size is 200 MB.");
             return;
         }
 
@@ -43,28 +64,15 @@ export default function Upload() {
         try {
 
             setLoading(true);
+            setError("");
 
-
-            const formData =
-                new FormData();
-
-            formData.append(
-                "file",
-                file
-            );
-
-
-            const response =
-                await api.post(
-                    "/scan",
-                    formData
-                );
+            const result = await submitScan(file);
 
 
             navigate(
-                "/result",
+                result.scan_id ? `/result/${result.scan_id}` : "/result",
                 {
-                    state: response.data
+                    state: result
                 }
             );
 
@@ -80,10 +88,13 @@ export default function Upload() {
             const message =
                 error?.response?.data?.detail ||
                 error?.response?.data?.message ||
-                "Scan failed. Please try again.";
+                "The scan could not be completed. Check the connection and try again.";
 
-
-            alert(message);
+            setError(
+                typeof message === "string"
+                    ? message
+                    : "The scan could not be completed. Try again."
+            );
 
 
         } finally {
@@ -193,10 +204,21 @@ export default function Upload() {
                 ">
 
                     <UploadBox
-                        onFileSelect={
-                            setFile
-                        }
+                        onFileSelect={(selectedFile) => {
+                            setFile(selectedFile);
+                            setError("");
+                        }}
                     />
+
+                    {error && (
+                        <div
+                            role="alert"
+                            className="mt-5 flex items-start gap-3 rounded-2xl border border-rose-500/20 bg-rose-500/5 p-4 text-sm text-rose-200"
+                        >
+                            <AlertTriangle size={18} className="mt-0.5 shrink-0 text-rose-400" />
+                            <p className="leading-6">{error}</p>
+                        </div>
+                    )}
 
 
                     {/* ==================================================
@@ -295,36 +317,12 @@ export default function Upload() {
 
                                 <button
                                     type="button"
-                                    onClick={
-                                        scanMedia
-                                    }
-                                    className="
-                                        flex
-                                        items-center
-                                        justify-center
-                                        gap-2
-                                        rounded-xl
-                                        bg-blue-600
-                                        px-5
-                                        py-3
-                                        text-sm
-                                        font-semibold
-                                        text-white
-                                        shadow-lg
-                                        shadow-blue-600/10
-                                        transition-all
-                                        duration-200
-                                        hover:bg-blue-700
-                                        hover:shadow-blue-600/20
-                                    "
+                                    onClick={scanMedia}
+                                    disabled={loading}
+                                    className="mt-6 inline-flex min-h-12 items-center justify-center gap-2 rounded-xl bg-blue-600 px-6 py-3 font-semibold transition hover:bg-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-400 focus:ring-offset-2 focus:ring-offset-slate-950 disabled:cursor-not-allowed disabled:opacity-60"
                                 >
-
-                                    <ScanLine
-                                        size={17}
-                                    />
-
+                                    <ScanLine size={17} />
                                     Scan with AI
-
                                 </button>
 
                             </div>
@@ -457,101 +455,20 @@ function AnalysisAnimation({
     file
 }) {
 
-    const [activeStage, setActiveStage] =
-        useState(0);
+    const mediaType = String(file?.type || "").toLowerCase();
+    const isVideo = mediaType.startsWith("video/");
+    const isAudio = mediaType.startsWith("audio/");
+    const CurrentIcon = isVideo
+        ? FileVideo
+        : isAudio
+            ? FileAudio
+            : FileImage;
 
-
-    const stages = [
-
-        {
-            title: "Preparing media",
-            description:
-                "Validating the uploaded file and preparing it for analysis.",
-            icon: UploadCloud,
-        },
-
-        {
-            title: "Analyzing visual signals",
-            description:
-                "Examining visual patterns and manipulation indicators.",
-            icon: FileImage,
-        },
-
-        {
-            title: "Analyzing audio signals",
-            description:
-                "Checking audio characteristics for synthetic or manipulated content.",
-            icon: FileAudio,
-        },
-
-        {
-            title: "Cross-checking evidence",
-            description:
-                "Combining available signals to improve detection reliability.",
-            icon: ShieldCheck,
-        },
-
-        {
-            title: "Preparing final assessment",
-            description:
-                "Finalizing the analysis and preparing your result.",
-            icon: ScanLine,
-        },
-
-    ];
-
-
-    const current =
-        stages[
-            activeStage
-        ];
-
-
-    const CurrentIcon =
-        current.icon;
-
-
-    const progress =
-        Math.round(
-            ((activeStage + 1) /
-                stages.length) *
-            100
-        );
-
-
-    // ==========================================================
-    // STAGE TIMER
-    // ==========================================================
-
-    useEffect(() => {
-
-        const timer =
-            setInterval(() => {
-
-                setActiveStage(
-                    (previous) => {
-
-                        if (
-                            previous >=
-                            stages.length - 1
-                        ) {
-
-                            return previous;
-
-                        }
-
-                        return previous + 1;
-
-                    }
-                );
-
-            }, 3500);
-
-
-        return () =>
-            clearInterval(timer);
-
-    }, []);
+    const description = isVideo
+        ? "DeepVerify is examining sampled frames, audio, and available consistency signals. Larger videos may take several minutes."
+        : isAudio
+            ? "DeepVerify is analyzing the audio for synthetic-voice indicators. Longer recordings may take several minutes."
+            : "DeepVerify is examining image patterns and available authenticity signals.";
 
 
     return (
@@ -724,7 +641,7 @@ function AnalysisAnimation({
                         >
 
                             <motion.div
-                                key={activeStage}
+                                key={CurrentIcon.displayName || CurrentIcon.name}
                                 initial={{
                                     opacity: 0,
                                     scale: 0.7,
@@ -775,7 +692,7 @@ function AnalysisAnimation({
                         tracking-[0.2em]
                         text-slate-600
                     ">
-                        Processing
+                        Analysis in progress
                     </p>
 
 
@@ -784,7 +701,7 @@ function AnalysisAnimation({
                     >
 
                         <motion.div
-                            key={activeStage}
+                            key={description}
                             initial={{
                                 opacity: 0,
                                 y: 10
@@ -810,7 +727,7 @@ function AnalysisAnimation({
                                 text-slate-100
                                 sm:text-3xl
                             ">
-                                {current.title}
+                                Analyzing your {isVideo ? "video" : isAudio ? "audio" : "image"}
                             </h1>
 
 
@@ -822,7 +739,7 @@ function AnalysisAnimation({
                                 leading-6
                                 text-slate-500
                             ">
-                                {current.description}
+                                {description}
                             </p>
 
                         </motion.div>
@@ -888,7 +805,7 @@ function AnalysisAnimation({
                             tracking-wider
                             text-slate-600
                         ">
-                            Analysis progress
+                            Request status
                         </span>
 
 
@@ -898,7 +815,7 @@ function AnalysisAnimation({
                             tabular-nums
                             text-blue-400
                         ">
-                            {progress}%
+                            Running
                         </span>
 
                     </div>
@@ -912,21 +829,14 @@ function AnalysisAnimation({
                     ">
 
                         <motion.div
-                            initial={{
-                                width: 0
-                            }}
-                            animate={{
-                                width: `${progress}%`
-                            }}
+                            initial={{ x: "-100%" }}
+                            animate={{ x: "300%" }}
                             transition={{
-                                duration: 0.8,
-                                ease: "easeOut"
+                                duration: 1.6,
+                                repeat: Infinity,
+                                ease: "easeInOut",
                             }}
-                            className="
-                                h-full
-                                rounded-full
-                                bg-blue-500
-                            "
+                            className="h-full w-1/3 rounded-full bg-blue-500"
                         />
 
                     </div>
@@ -945,7 +855,10 @@ function AnalysisAnimation({
                     space-y-2
                 ">
 
-                    {stages.map(
+                    {[{
+                        title: "Media analysis",
+                        icon: CurrentIcon,
+                    }].map(
                         (
                             stage,
                             index
@@ -955,19 +868,9 @@ function AnalysisAnimation({
                                 stage.icon;
 
 
-                            const isCompleted =
-                                index <
-                                activeStage;
-
-
-                            const isActive =
-                                index ===
-                                activeStage;
-
-
-                            const isPending =
-                                index >
-                                activeStage;
+                            const isCompleted = false;
+                            const isActive = true;
+                            const isPending = false;
 
 
                             return (
@@ -1181,12 +1084,7 @@ function AnalysisAnimation({
                                             `}
                                         >
 
-                                            {isActive
-                                                ? "Currently processing..."
-                                                : isCompleted
-                                                    ? "Completed"
-                                                    : "Waiting"
-                                            }
+                                            Currently processing; exact phase progress is not available.
 
                                         </p>
 
@@ -1288,8 +1186,7 @@ function AnalysisAnimation({
                         leading-5
                         text-slate-700
                     ">
-                        Please keep this page open while
-                        DeepVerify completes the analysis.
+                        Keep this page open while the analysis request is running. Progress is shown as an activity indicator, not a percentage estimate.
                     </p>
 
                 </div>

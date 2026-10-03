@@ -5,6 +5,7 @@ from ai.second_detector import predict_second
 from ai.sdxl_detector import predict_sdxl
 from ai.fourth_detector import predict_fourth
 from ai.video_ensemble import combine_visual_scores
+from ai.video_inference import analyze_sampled_frames
 
 
 IMAGE_EXTENSIONS = (
@@ -31,7 +32,7 @@ def _extract_fake_probability(predictions):
     """
 
     if predictions is None:
-        return 0.0
+        return None
 
     # ----------------------------------------------------------
     # DICTIONARY OUTPUT
@@ -40,16 +41,20 @@ def _extract_fake_probability(predictions):
     if isinstance(predictions, dict):
 
         if "fake_probability" in predictions:
-            return float(
-                predictions["fake_probability"]
-            )
+            try:
+                score = float(predictions["fake_probability"])
+            except (TypeError, ValueError):
+                return None
+            if 0.0 <= score <= 1.0:
+                score *= 100.0
+            return max(0.0, min(100.0, score))
 
         if "raw_predictions" in predictions:
             predictions = predictions[
                 "raw_predictions"
             ]
         else:
-            return 0.0
+            return None
 
     # ----------------------------------------------------------
     # LIST OUTPUT
@@ -87,6 +92,7 @@ def _extract_fake_probability(predictions):
             # Some models return 0-1 scores
             if 0 <= confidence <= 1:
                 confidence *= 100
+            confidence = max(0.0, min(100.0, confidence))
 
             # --------------------------------------------------
             # FAKE / AI CLASSES
@@ -133,7 +139,7 @@ def _extract_fake_probability(predictions):
         if real > 0:
             return 100.0 - real
 
-    return 0.0
+    return None
 
 
 def _analyze_frame(frame_path):
@@ -146,7 +152,7 @@ def _analyze_frame(frame_path):
     Video models:
         Model 2
         Model 3 - SDXL
-        Model 4 - Deepfake ViT
+        Model 4 - DFDC-trained ViT supporting signal
     """
 
     # ==========================================================
@@ -174,7 +180,7 @@ def _analyze_frame(frame_path):
     )
 
     # ==========================================================
-    # MODEL 4 - DEEPFAKE ViT
+    # MODEL 4 - DFDC-TRAINED DEEPFAKE ViT
     # ==========================================================
 
     model4 = predict_fourth(
@@ -205,12 +211,12 @@ def _analyze_frame(frame_path):
         "model_2_fake": round(
             model2_fake,
             2
-        ),
+        ) if model2_fake is not None else None,
 
         "model_3_fake": round(
             model3_fake,
             2
-        ),
+        ) if model3_fake is not None else None,
 
         "model_4_fake": (
             round(model4_fake, 2)
@@ -231,9 +237,10 @@ def _analyze_frame(frame_path):
 
         "model_4_status": ensemble["model4_status"],
 
-        "frame_fake_probability": round(
-            frame_fake,
-            2
+        "frame_fake_probability": (
+            round(frame_fake, 2)
+            if frame_fake is not None
+            else None
         ),
     }
 
@@ -297,26 +304,7 @@ def detect_video(frame_folder):
     # ANALYZE FRAMES
     # ==========================================================
 
-    frame_results = []
-
-    for frame in frames:
-
-        try:
-
-            result = _analyze_frame(
-                frame
-            )
-
-            frame_results.append(
-                result
-            )
-
-        except Exception as exc:
-
-            print(
-                f"Frame analysis failed: "
-                f"{frame} -> {exc}"
-            )
+    frame_results = analyze_sampled_frames(frames)
 
     if not frame_results:
         raise ValueError(
@@ -330,7 +318,13 @@ def detect_video(frame_folder):
     fake_scores = [
         item["frame_fake_probability"]
         for item in frame_results
+        if item["frame_fake_probability"] is not None
     ]
+    if not fake_scores:
+        raise RuntimeError(
+            "Visual analysis could not produce a score. Check that at least "
+            "one video-frame detector is available."
+        )
 
     # ==========================================================
     # MODEL AVERAGES
@@ -339,11 +333,13 @@ def detect_video(frame_folder):
     model2_scores = [
         item["model_2_fake"]
         for item in frame_results
+        if item["model_2_fake"] is not None
     ]
 
     model3_scores = [
         item["model_3_fake"]
         for item in frame_results
+        if item["model_3_fake"] is not None
     ]
 
     model4_scores = [
@@ -361,14 +357,25 @@ def detect_video(frame_folder):
         item["model_4_status"] == "excluded_outlier"
         for item in frame_results
     )
-
-    avg_model2 = statistics.mean(
-        model2_scores
+    model4_downweighted_frames = sum(
+        item["model_4_status"] == "downweighted"
+        for item in frame_results
     )
+    model4_available_frames = len(model4_scores)
+    if not model4_available_frames:
+        model4_status = "unavailable"
+    elif model4_outlier_frames == model4_available_frames:
+        model4_status = "excluded_as_outlier"
+    elif model4_outlier_frames or model4_downweighted_frames:
+        model4_status = "consensus_checked_with_adjustments"
+    elif model4_used_frames:
+        model4_status = "consensus_checked"
+    else:
+        model4_status = "excluded_as_outlier"
 
-    avg_model3 = statistics.mean(
-        model3_scores
-    )
+    avg_model2 = statistics.mean(model2_scores) if model2_scores else None
+
+    avg_model3 = statistics.mean(model3_scores) if model3_scores else None
 
     avg_model4 = (
         statistics.mean(
@@ -449,16 +456,10 @@ def detect_video(frame_folder):
         "model_scores": {
 
             "model_2_fake_probability":
-                round(
-                    avg_model2,
-                    2
-                ),
+                round(avg_model2, 2) if avg_model2 is not None else None,
 
             "model_3_fake_probability":
-                round(
-                    avg_model3,
-                    2
-                ),
+                round(avg_model3, 2) if avg_model3 is not None else None,
 
             "model_4_fake_probability": (
                 round(
@@ -472,6 +473,23 @@ def detect_video(frame_folder):
             "model_4_used_frames": model4_used_frames,
 
             "model_4_outlier_frames": model4_outlier_frames,
+
+            "model_4_downweighted_frames": model4_downweighted_frames,
+
+            "model_4_available_frames": model4_available_frames,
+
+            "model_4_status": model4_status,
+
+            "model_4_available_frames": len(model4_scores),
+
+            "model_4_status": (
+                "unavailable" if not model4_scores
+                else "excluded_as_outlier"
+                if model4_outlier_frames == len(model4_scores)
+                else "consensus_checked_with_outliers"
+                if model4_outlier_frames
+                else "consensus_checked"
+            ),
         },
 
         "aggregation": {

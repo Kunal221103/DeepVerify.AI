@@ -29,6 +29,7 @@ import {
 
 import Layout from "../components/Layout/Layout";
 import { getHistory } from "../services/historyService";
+import { downloadReport as getReportUrl } from "../services/reportService";
 
 
 // ============================================================
@@ -293,11 +294,10 @@ export default function Result() {
         ).toLowerCase();
 
 
-    const confidenceNumber =
-        Number(
-            result.confidence ??
-            result.score
-        );
+    const confidenceValue = result.confidence ?? result.score;
+    const confidenceNumber = confidenceValue == null || confidenceValue === ""
+        ? Number.NaN
+        : Number(confidenceValue);
 
 
     const confidence =
@@ -306,16 +306,14 @@ export default function Result() {
             : "--";
 
 
-    const realNumber =
-        Number(
-            result.real_probability
-        );
+    const realNumber = result.real_probability == null || result.real_probability === ""
+        ? Number.NaN
+        : Number(result.real_probability);
 
 
-    const fakeNumber =
-        Number(
-            result.fake_probability
-        );
+    const fakeNumber = result.fake_probability == null || result.fake_probability === ""
+        ? Number.NaN
+        : Number(result.fake_probability);
 
 
     const realProbability =
@@ -472,7 +470,7 @@ export default function Result() {
 
 
         window.open(
-            `http://127.0.0.1:8000/api/report/${reportId}`,
+            getReportUrl(reportId),
             "_blank",
             "noopener,noreferrer"
         );
@@ -994,20 +992,12 @@ export default function Result() {
 
             <VideoModelCard
                 number="04"
-                title="Model 4"
+                title="DFDC-trained ViT"
                 value={
                     result.video.model_scores
                         .model_4_fake_probability
                 }
-                note={
-                    result.video.model_scores
-                        .model_4_outlier_frames > 0
-                        ? `${
-                            result.video.model_scores
-                                .model_4_outlier_frames
-                        } outlier frame(s) excluded`
-                        : "Consensus-checked"
-                }
+                note={model4Note(result.video.model_scores)}
             />
 
         </div>
@@ -1656,12 +1646,14 @@ function AudioEvidenceBar({
     fake
 }) {
 
-    const realValue =
-        Number(real);
+    const realValue = real == null || real === ""
+        ? Number.NaN
+        : Number(real);
 
 
-    const fakeValue =
-        Number(fake);
+    const fakeValue = fake == null || fake === ""
+        ? Number.NaN
+        : Number(fake);
 
 
     if (
@@ -1882,7 +1874,8 @@ function VideoModelCard({
     note = "Frame averaged",
 }) {
 
-    const numericValue = Number(value);
+    const hasValue = value !== null && value !== undefined && value !== "";
+    const numericValue = hasValue ? Number(value) : Number.NaN;
 
     const safeValue =
         Number.isFinite(numericValue)
@@ -2024,6 +2017,23 @@ function VideoModelCard({
 
         </motion.div>
     );
+}
+
+
+function model4Note(modelScores = {}) {
+    if (modelScores.model_4_fake_probability == null) {
+        return "No Model 4 score was returned for this scan";
+    }
+
+    if (modelScores.model_4_status === "excluded_as_outlier") {
+        return `Available, but excluded as an outlier on all ${modelScores.model_4_available_frames ?? "analyzed"} sampled frames · uncalibrated`;
+    }
+
+    if (modelScores.model_4_available_frames == null) {
+        return "Supporting score available · calibration not established";
+    }
+
+    return `${modelScores.model_4_used_frames ?? 0}/${modelScores.model_4_available_frames} frames contributed · ${modelScores.model_4_downweighted_frames ?? 0} downweighted · ${modelScores.model_4_outlier_frames ?? 0} excluded · uncalibrated`;
 }
 
 
@@ -2530,11 +2540,11 @@ function normalizeVerdict(value) {
 
 
 function percent(value) {
+    if (value == null || value === "") {
+        return "--";
+    }
 
-    const number =
-        Number(value);
-
-
+    const number = Number(value);
     if (!Number.isFinite(number)) {
         return "--";
     }

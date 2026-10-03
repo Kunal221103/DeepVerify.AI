@@ -3,7 +3,9 @@
 
 MODEL_2_WEIGHT = 0.20
 MODEL_3_WEIGHT = 0.55
-MODEL_4_MAX_WEIGHT = 0.25
+# Model 4 is a third-party frame classifier without local cross-dataset
+# calibration; cap its contribution until a labeled in-domain benchmark exists.
+MODEL_4_MAX_WEIGHT = 0.13
 
 # These are safety gates, not accuracy claims. Calibrate them against the
 # labeled video benchmark before changing production policy.
@@ -18,10 +20,27 @@ def combine_visual_scores(model2_fake, model3_fake, model4_fake=None):
     Model 2/3 consensus. Its influence is linearly reduced for partial
     disagreement and becomes zero for an extreme disagreement.
     """
-    baseline_weight = MODEL_2_WEIGHT + MODEL_3_WEIGHT
+    baseline_models = [
+        (MODEL_2_WEIGHT, model2_fake),
+        (MODEL_3_WEIGHT, model3_fake),
+    ]
+    baseline_models = [
+        (weight, score)
+        for weight, score in baseline_models
+        if score is not None
+    ]
+
+    if not baseline_models:
+        return {
+            "fake_probability": None,
+            "model4_weight": 0.0,
+            "model4_consensus_gap": None,
+            "model4_status": "unavailable",
+        }
+
+    baseline_weight = sum(weight for weight, _ in baseline_models)
     baseline = (
-        model2_fake * MODEL_2_WEIGHT
-        + model3_fake * MODEL_3_WEIGHT
+        sum(score * weight for weight, score in baseline_models)
     ) / baseline_weight
 
     if model4_fake is None:
@@ -33,21 +52,26 @@ def combine_visual_scores(model2_fake, model3_fake, model4_fake=None):
         }
 
     gap = abs(model4_fake - baseline)
+    # Keep the optional model at or below ~15% of the final blend even when one
+    # of the baseline detectors is unavailable.
+    effective_max_weight = min(
+        MODEL_4_MAX_WEIGHT,
+        baseline_weight * 0.15 / 0.85,
+    )
     if gap <= FULL_WEIGHT_GAP:
-        model4_weight = MODEL_4_MAX_WEIGHT
+        model4_weight = effective_max_weight
         status = "aligned"
     elif gap >= EXCLUDE_GAP:
         model4_weight = 0.0
         status = "excluded_outlier"
     else:
         retained_fraction = (EXCLUDE_GAP - gap) / (EXCLUDE_GAP - FULL_WEIGHT_GAP)
-        model4_weight = MODEL_4_MAX_WEIGHT * retained_fraction
+        model4_weight = effective_max_weight * retained_fraction
         status = "downweighted"
 
     total_weight = baseline_weight + model4_weight
     combined = (
-        model2_fake * MODEL_2_WEIGHT
-        + model3_fake * MODEL_3_WEIGHT
+        sum(score * weight for weight, score in baseline_models)
         + model4_fake * model4_weight
     ) / total_weight
     return {

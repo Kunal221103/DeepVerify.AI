@@ -16,12 +16,13 @@ import {
 } from "lucide-react";
 
 import Layout from "../components/Layout/Layout";
+import useSystemHealth from "../hooks/useSystemHealth";
 import { getHistory } from "../services/historyService";
 
 
 const API_BASE_URL =
-    import.meta.env.VITE_API_URL ||
-    "http://127.0.0.1:8000/api";
+    (import.meta.env.VITE_API_URL ||
+        "http://127.0.0.1:8000/api").replace(/\/+$/, "");
 
 
 export default function Reports() {
@@ -29,6 +30,11 @@ export default function Reports() {
     const [history, setHistory] = useState([]);
     const [loading, setLoading] = useState(true);
     const [search, setSearch] = useState("");
+    const { health, loading: healthLoading } = useSystemHealth();
+    const apiOnline = health?.status === "healthy";
+    const reportCount = history.filter(
+        scan => Boolean(scan.report || scan.result?.report)
+    ).length;
 
 
     // ==========================================================
@@ -85,6 +91,8 @@ export default function Reports() {
 
 
         return history.filter(
+            scan => Boolean(scan.report || scan.result?.report)
+        ).filter(
             (scan) => {
 
                 const filename =
@@ -247,7 +255,7 @@ export default function Reports() {
                 ">
 
                     <ReportStat
-                        label="Available Reports"
+                        label="Completed Scans"
                         value={history.length}
                         icon={
                             <FileText
@@ -261,7 +269,7 @@ export default function Reports() {
 
                     <ReportStat
                         label="PDF Ready"
-                        value={history.length}
+                        value={reportCount}
                         icon={
                             <Download
                                 size={20}
@@ -273,14 +281,14 @@ export default function Reports() {
 
 
                     <ReportStat
-                        label="Analysis Engine"
-                        value="Online"
+                        label="Backend API"
+                        value={healthLoading ? "Checking" : apiOnline ? "Connected" : "Unavailable"}
                         icon={
                             <ShieldCheck
                                 size={20}
                             />
                         }
-                        color="text-violet-400"
+                        color={healthLoading ? "text-blue-400" : apiOnline ? "text-emerald-400" : "text-rose-400"}
                         bg="bg-violet-500/10"
                     />
 

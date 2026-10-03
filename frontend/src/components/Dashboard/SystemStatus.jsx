@@ -1,182 +1,121 @@
 import {
     Activity,
     CheckCircle2,
-    Database,
+    CircleHelp,
+    LoaderCircle,
     Server,
     ShieldCheck,
-    Sparkles,
-    Volume2,
 } from "lucide-react";
+
+import useSystemHealth from "../../hooks/useSystemHealth";
+
+
+const videoModels = [
+    ["video_model_2", "Video Model 2"],
+    ["video_model_3", "Video Model 3"],
+    ["video_model_4", "Video Model 4"],
+];
+
+
+function modelState(model) {
+    switch (model?.state) {
+        case "ready":
+            return { label: "Ready", tone: "text-emerald-400" };
+        case "unavailable":
+            return { label: "Unavailable", tone: "text-rose-400" };
+        case "not_loaded":
+            return { label: "On demand", tone: "text-blue-400" };
+        default:
+            return { label: "Unknown", tone: "text-slate-500" };
+    }
+}
 
 
 export default function SystemStatus() {
-
-    const systems = [
-
-        {
-            name: "Image AI",
-            description: "Image detection engine",
-            icon: Sparkles,
-        },
-
-        {
-            name: "Video AI",
-            description: "Frame analysis engine",
-            icon: ShieldCheck,
-        },
-
-        {
-            name: "Audio AI",
-            description: "Voice analysis engine",
-            icon: Volume2,
-        },
-
-        {
-            name: "Database",
-            description: "Scan history storage",
-            icon: Database,
-        },
-
-        {
-            name: "Backend API",
-            description: "Analysis service",
-            icon: Server,
-        },
-
-    ];
-
+    const { health, loading, error } = useSystemHealth();
+    const apiOnline = health?.status === "healthy";
+    const overallLabel = loading
+        ? "Checking"
+        : apiOnline
+            ? "API connected"
+            : "API unavailable";
+    const overallTone = loading
+        ? "text-blue-400"
+        : apiOnline
+            ? "text-emerald-400"
+            : "text-rose-400";
+    const OverallIcon = loading ? LoaderCircle : apiOnline ? CheckCircle2 : CircleHelp;
 
     return (
-
-        <div className="rounded-2xl border border-slate-800 bg-slate-900 p-5 shadow-lg sm:p-6">
-
-            {/* ==================================================
-                HEADER
-            ================================================== */}
-
-            <div className="flex items-start justify-between">
-
+        <section className="rounded-2xl border border-slate-800 bg-slate-900 p-5 shadow-lg sm:p-6">
+            <div className="flex items-start justify-between gap-3">
                 <div>
-
                     <div className="flex items-center gap-2">
-
-                        <Activity
-                            size={18}
-                            className="text-blue-400"
-                        />
-
-                        <h2 className="text-lg font-semibold">
-                            System Status
-                        </h2>
-
+                        <Activity size={18} className="text-blue-400" />
+                        <h2 className="text-lg font-semibold">System Status</h2>
                     </div>
-
-
-                    <p className="mt-1 text-xs text-slate-600">
-                        Detection infrastructure
+                    <p className="mt-1 text-xs text-slate-500">
+                        Live API health and video-model loading state
                     </p>
-
                 </div>
-
-
-                <div className="flex items-center gap-2 rounded-lg border border-emerald-500/20 bg-emerald-500/5 px-2.5 py-1.5">
-
-                    <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
-
-                    <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-400">
-                        Operational
+                <div className={`flex shrink-0 items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-950/70 px-2.5 py-1.5 ${overallTone}`}>
+                    <OverallIcon size={14} className={loading ? "animate-spin" : ""} />
+                    <span className="text-[10px] font-bold uppercase tracking-wider">
+                        {overallLabel}
                     </span>
-
                 </div>
-
             </div>
-
-
-            {/* ==================================================
-                SERVICES
-            ================================================== */}
 
             <div className="mt-6 divide-y divide-slate-800">
-
-                {systems.map(
-                    (system) => {
-
-                        const Icon =
-                            system.icon;
-
-
-                        return (
-
-                            <div
-                                key={system.name}
-                                className="flex items-center gap-3 py-3.5 first:pt-0 last:pb-0"
-                            >
-
-                                {/* ICON */}
-
-                                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-slate-950 text-slate-500">
-
-                                    <Icon
-                                        size={17}
-                                    />
-
-                                </div>
-
-
-                                {/* DESCRIPTION */}
-
-                                <div className="min-w-0 flex-1">
-
-                                    <p className="text-sm font-medium text-slate-300">
-                                        {system.name}
-                                    </p>
-
-                                    <p className="mt-0.5 truncate text-[10px] text-slate-600">
-                                        {system.description}
-                                    </p>
-
-                                </div>
-
-
-                                {/* STATUS */}
-
-                                <div className="flex items-center gap-1.5">
-
-                                    <CheckCircle2
-                                        size={15}
-                                        className="text-emerald-400"
-                                    />
-
-                                    <span className="hidden text-[10px] font-semibold uppercase tracking-wider text-emerald-400 sm:block">
-                                        Ready
-                                    </span>
-
-                                </div>
-
-                            </div>
-
-                        );
-
-                    }
-                )}
-
+                <StatusRow
+                    icon={Server}
+                    name="Backend API"
+                    detail={error ? "Health check failed" : "Analysis service"}
+                    status={loading ? "Checking" : apiOnline ? "Connected" : "Unavailable"}
+                    tone={overallTone}
+                    pending={loading}
+                />
+                {videoModels.map(([key, label]) => {
+                    const model = health?.models?.[key];
+                    const state = modelState(model);
+                    return (
+                        <StatusRow
+                            key={key}
+                            icon={ShieldCheck}
+                            name={label}
+                            detail={model?.model || "Video frame detector"}
+                            status={loading ? "Checking" : state.label}
+                            tone={loading ? "text-blue-400" : state.tone}
+                            pending={loading}
+                        />
+                    );
+                })}
             </div>
 
+            <p className="mt-5 rounded-xl border border-slate-800 bg-slate-950/50 px-3 py-2.5 text-[10px] leading-5 text-slate-500">
+                Video models load when first used. “On demand” means the backend has not loaded that model in this session yet.
+            </p>
+        </section>
+    );
+}
 
-            {/* ==================================================
-                FOOTER
-            ================================================== */}
 
-            <div className="mt-5 flex items-center gap-2 rounded-xl border border-slate-800 bg-slate-950/50 px-3 py-2.5">
-
-                <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
-
-                <p className="text-[10px] text-slate-600">
-                    All detection services are available
-                </p>
-
+function StatusRow({ icon: Icon, name, detail, status, tone, pending }) {
+    return (
+        <div className="flex items-center gap-3 py-3.5 first:pt-0 last:pb-0">
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-slate-950 text-slate-500">
+                <Icon size={17} />
             </div>
-
+            <div className="min-w-0 flex-1">
+                <p className="text-sm font-medium text-slate-300">{name}</p>
+                <p className="mt-0.5 truncate text-[10px] text-slate-600">{detail}</p>
+            </div>
+            <div className={`flex shrink-0 items-center gap-1.5 ${tone}`}>
+                {pending ? <LoaderCircle size={14} className="animate-spin" /> : <span className="h-1.5 w-1.5 rounded-full bg-current" />}
+                <span className="text-[9px] font-semibold uppercase tracking-wider sm:text-[10px]">
+                    {status}
+                </span>
+            </div>
         </div>
     );
 }

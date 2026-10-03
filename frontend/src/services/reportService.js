@@ -1,7 +1,6 @@
 import api from "./api";
 
-export async function downloadReport(scanId) {
-
-    return `${api.defaults.baseURL}/report/${scanId}`;
-
+export function downloadReport(scanId) {
+    const baseUrl = String(api.defaults.baseURL || "").replace(/\/+$/, "");
+    return `${baseUrl}/report/${encodeURIComponent(scanId)}`;
 }

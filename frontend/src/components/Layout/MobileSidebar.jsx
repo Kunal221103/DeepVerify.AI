@@ -462,7 +462,7 @@ export default function MobileSidebar({
                                                     w-full
                                                     animate-ping
                                                     rounded-full
-                                                    bg-emerald-400
+                                                    bg-blue-400
                                                     opacity-50
                                                 " />
 
@@ -472,7 +472,7 @@ export default function MobileSidebar({
                                                     h-1.5
                                                     w-1.5
                                                     rounded-full
-                                                    bg-emerald-400
+                                                    bg-blue-400
                                                 " />
 
                                             </span>
@@ -480,9 +480,9 @@ export default function MobileSidebar({
 
                                             <span className="
                                                 text-xs
-                                                text-emerald-400
+                                                text-blue-400
                                             ">
-                                                Operational
+                                                Models on demand
                                             </span>
 
                                         </div>
@@ -529,9 +529,9 @@ export default function MobileSidebar({
                                         <span className="
                                             text-[10px]
                                             font-medium
-                                            text-emerald-400
+                                            text-blue-400
                                         ">
-                                            ONLINE
+                                            ON DEMAND
                                         </span>
 
                                     </div>

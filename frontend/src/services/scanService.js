@@ -8,11 +8,7 @@ export async function scanMedia(file) {
 
     const response = await api.post(
         "/scan",
-        formData, {
-            headers: {
-                "Content-Type": "multipart/form-data"
-            }
-        }
+        formData
     );
 
     return response.data;
