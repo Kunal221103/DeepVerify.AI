@@ -1,3 +1,5 @@
+import logging
+
 from services.media_processor import MediaProcessor
 
 from ai.ela import calculate_ela_score
@@ -14,6 +16,15 @@ from models.lipsync_detector import detect_lipsync
 
 
 processor = MediaProcessor()
+LOGGER = logging.getLogger(__name__)
+
+
+def _run_optional_detector(name, detector, filepath):
+    try:
+        return detector(filepath)
+    except Exception:
+        LOGGER.exception("%s unavailable for %s", name, filepath)
+        return None
 
 
 def _get_video_verdict(fake_probability):
@@ -92,9 +103,30 @@ def analyze(filepath, media_type):
         # AUDIO ANALYSIS
         # ------------------------------------------------------
 
-        audio = detect_audio(
-            media["audio_path"]
-        )
+        if media.get("audio_path"):
+            try:
+                audio = detect_audio(media["audio_path"])
+                audio["assessment_status"] = "complete"
+            except Exception:
+                LOGGER.exception("Audio analysis unavailable for video %s", filepath)
+                audio = None
+        else:
+            audio = None
+
+        if audio is None:
+            audio = {
+                "voice_score": 50.0,
+                "real_probability": 50.0,
+                "fake_probability": 50.0,
+                "audio_reliability": 0.0,
+                "model_agreement": None,
+                "duration": 0.0,
+                "segments_analyzed": 0,
+                "segment_predictions": [],
+                "model": "unavailable",
+                "assessment_status": "unavailable",
+                "details": media.get("audio_error", "audio_analysis_failed"),
+            }
 
         audio_fake = float(
             audio.get(
@@ -123,13 +155,6 @@ def analyze(filepath, media_type):
 
         lipsync = detect_lipsync(
             filepath
-        )
-
-        lipsync_score = float(
-            lipsync.get(
-                "lipsync_score",
-                50.0
-            )
         )
 
         # ------------------------------------------------------
@@ -164,9 +189,52 @@ def analyze(filepath, media_type):
         # VERDICT
         # ------------------------------------------------------
 
-        verdict = _get_video_verdict(
-            fake_probability
+        model_scores = video.get("model_scores", {})
+        video_model_available = (
+            any(
+                model_scores.get(key) is not None
+                for key in (
+                    "model_2_fake_probability",
+                    "model_3_fake_probability",
+                )
+            )
+            and video.get("assessment_status") != "inconclusive"
         )
+        visual_audio_gap = abs(visual_fake - audio_fake)
+        if not video_model_available:
+            verdict = "SUSPICIOUS"
+            evidence_status = "inconclusive"
+            evidence_message = (
+                "No video-specific model score was produced. The numeric "
+                "score is neutral; review the media manually."
+            )
+        elif audio_reliability >= 0.7 and visual_audio_gap >= 40.0:
+            verdict = "SUSPICIOUS"
+            evidence_status = "conflicting"
+            evidence_message = (
+                "Video and audio models materially disagree. The automatic "
+                "verdict is withheld pending review."
+            )
+        else:
+            verdict = _get_video_verdict(fake_probability)
+            if audio.get("assessment_status") == "unavailable":
+                evidence_status = "limited_audio"
+                evidence_message = (
+                    "Video-specific evidence is available, but no usable audio "
+                    "track was analyzed. Scores are uncalibrated model outputs."
+                )
+            elif audio_reliability >= 0.5:
+                evidence_status = "consistent"
+                evidence_message = (
+                    "Video-specific evidence is combined with audio evidence. "
+                    "Scores are uncalibrated model outputs, not proof."
+                )
+            else:
+                evidence_status = "limited_audio"
+                evidence_message = (
+                    "Video-specific evidence is available; audio quality or "
+                    "model agreement is limited. Scores are uncalibrated."
+                )
 
         # ------------------------------------------------------
         # CONFIDENCE
@@ -200,6 +268,10 @@ def analyze(filepath, media_type):
             "media": "video",
 
             "verdict": verdict,
+
+            "evidence_status": evidence_status,
+
+            "evidence_message": evidence_message,
 
             "score": round(
                 confidence,
@@ -278,6 +350,17 @@ def analyze(filepath, media_type):
                 "audio_reliability": round(
                     audio_reliability,
                     3
+                ),
+
+                "visual_audio_gap": round(
+                    visual_audio_gap,
+                    2
+                ),
+
+                "video_model_available": video_model_available,
+
+                "audio_model_available": (
+                    audio.get("assessment_status") != "unavailable"
                 ),
 
                 "fake_probability": round(
@@ -382,25 +465,19 @@ def analyze(filepath, media_type):
         # MODEL 1
         # ------------------------------------------------------
 
-        model1 = predict(
-            filepath
-        )
+        model1 = _run_optional_detector("Image model 1", predict, filepath)
 
         # ------------------------------------------------------
         # MODEL 2
         # ------------------------------------------------------
 
-        model2 = predict_second(
-            filepath
-        )
+        model2 = _run_optional_detector("Image model 2", predict_second, filepath)
 
         # ------------------------------------------------------
         # MODEL 3
         # ------------------------------------------------------
 
-        model3 = predict_sdxl(
-            filepath
-        )
+        model3 = _run_optional_detector("Image model 3", predict_sdxl, filepath)
 
         # ------------------------------------------------------
         # ENSEMBLE
@@ -431,6 +508,16 @@ def analyze(filepath, media_type):
         return {
 
             "media": "image",
+
+            "evidence_status": ensemble["evidence_status"],
+
+            "evidence_message": (
+                "Image models agree on the direction of evidence. Scores are "
+                "uncalibrated model outputs, not proof."
+                if ensemble["evidence_status"] == "agreement"
+                else "Image models disagree or the scan has too few available "
+                "models for a strong verdict. Treat this result as uncertain."
+            ),
 
             "score": round(
                 float(

@@ -11,22 +11,24 @@ import useSystemHealth from "../../hooks/useSystemHealth";
 
 
 const videoModels = [
-    ["video_model_2", "Video Model 2"],
-    ["video_model_3", "Video Model 3"],
-    ["video_model_4", "Video Model 4"],
+    ["image_model_2", "Still-image AI detector"],
+    ["image_model_3", "SDXL still-image detector"],
+    ["video_model_4", "VideoMAE video detector"],
 ];
 
 
 function modelState(model) {
     switch (model?.state) {
+        case "loading":
+            return { label: "Loading", tone: "text-blue-400", pending: true };
         case "ready":
-            return { label: "Ready", tone: "text-emerald-400" };
+            return { label: "Ready", tone: "text-emerald-400", pending: false };
         case "unavailable":
-            return { label: "Unavailable", tone: "text-rose-400" };
+            return { label: "Unavailable", tone: "text-rose-400", pending: false };
         case "not_loaded":
-            return { label: "On demand", tone: "text-blue-400" };
+            return { label: "On demand", tone: "text-blue-400", pending: false };
         default:
-            return { label: "Unknown", tone: "text-slate-500" };
+            return { label: "Unknown", tone: "text-slate-500", pending: false };
     }
 }
 
@@ -55,7 +57,7 @@ export default function SystemStatus() {
                         <h2 className="text-lg font-semibold">System Status</h2>
                     </div>
                     <p className="mt-1 text-xs text-slate-500">
-                        Live API health and video-model loading state
+                        Live API health and model loading state
                     </p>
                 </div>
                 <div className={`flex shrink-0 items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-950/70 px-2.5 py-1.5 ${overallTone}`}>
@@ -83,17 +85,19 @@ export default function SystemStatus() {
                             key={key}
                             icon={ShieldCheck}
                             name={label}
-                            detail={model?.model || "Video frame detector"}
+                            detail={model?.task === "temporal_video_classification"
+                                ? `${model.model} · ${model.frames_per_clip}-frame clips`
+                                : model?.model || "Video frame detector"}
                             status={loading ? "Checking" : state.label}
                             tone={loading ? "text-blue-400" : state.tone}
-                            pending={loading}
+                            pending={loading || state.pending}
                         />
                     );
                 })}
             </div>
 
             <p className="mt-5 rounded-xl border border-slate-800 bg-slate-950/50 px-3 py-2.5 text-[10px] leading-5 text-slate-500">
-                Video models load when first used. “On demand” means the backend has not loaded that model in this session yet.
+                Models load when first used. Still-image classifiers are limited to image scans; VideoMAE is reserved for video scans.
             </p>
         </section>
     );

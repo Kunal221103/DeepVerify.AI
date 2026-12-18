@@ -48,14 +48,14 @@ def load_audio(audio_path):
 def load_audio_segments(
     audio_path,
     segment_seconds=5.0,
-    hop_seconds=2.5
+    hop_seconds=5.0
 ):
     """
-    Load audio and divide it into overlapping segments.
+    Load audio and divide it into bounded, full-coverage segments.
 
     Each segment:
         - 5 seconds long
-        - 2.5 seconds hop
+        - 5 seconds hop for full, non-overlapping coverage
         - 16 kHz
         - mono
     """
@@ -86,7 +86,8 @@ def load_audio_segments(
 
         return segments
 
-    # Normal overlapping segmentation
+    # Uniform segmentation; the final segment is retained when it is at
+    # least one second long.
     start = 0
 
     while start < len(audio):

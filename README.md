@@ -109,23 +109,23 @@ curl -X POST http://127.0.0.1:8000/api/scan \
   -F "file=@/absolute/path/to/media.mp4"
 ```
 
-The response includes a top-level verdict and confidence along with modality-specific evidence. Scores are percentages, where `fake_probability` represents model-estimated synthetic/manipulated evidence and `real_probability` is its complement after aggregation.
+The response includes a top-level verdict and modality-specific evidence. Fields named `fake_probability` and `real_probability` are normalized model-output scores, not calibrated probabilities. Disagreement, missing models, and low-quality input are surfaced as uncertainty.
 
 ## How results are produced
 
 ### Video
 
-The service samples up to 20 frames, evaluates each frame using the visual ensemble, and combines mean and median frame evidence. It separately extracts the audio track and blends audio evidence with visual evidence. Visual evidence receives greater weight because audio classifiers are more sensitive to noise, codecs, music, and background speech.
+The service samples up to 20 source frames and gives 16 evenly spaced frames to VideoMAE for a video-level score. Still-image AI-art detectors are not used to decide video authenticity because they measure image appearance, not temporal manipulation. If the temporal model is unavailable or the clip has too few distinct frames, the video result is marked inconclusive. The [VideoMAE checkpoint card](https://huggingface.co/eftt/VideoMae-ffc23-deepfake-detector) reports 88% accuracy, 0.742 F1, and 0.836 AUC on its held-out FaceForensics++ validation split, and warns that generalization to unseen manipulation methods is limited. These are checkpoint-reported results, not a benchmark of this application or a guarantee for a particular video. The service separately analyzes audio and combines it with video evidence; all displayed model scores are uncalibrated estimates.
 
 ### Audio and voice
 
-Audio is resampled to 16 kHz mono and assessed in overlapping five-second segments. The analysis includes a primary deepfake-audio classifier, an optional independent anti-spoofing model, signal activity and estimated signal-to-noise checks, plus segment-level scores and reliability information.
+Audio is resampled to 16 kHz mono and assessed in five-second segments. The analysis includes a primary deepfake-audio classifier, an optional independent anti-spoofing model, signal activity and estimated signal-to-noise checks, plus segment-level scores and reliability information.
 
 Low-quality audio or large disagreement between models reduces reliability rather than turning uncertainty into a strong synthetic-voice claim.
 
 ### Image
 
-Image analysis combines multiple classifiers where available with metadata, Error Level Analysis (ELA), and noise-related indicators. These are forensic signals, not independently conclusive findings.
+Image analysis averages the available image classifiers and marks large score gaps as suspicious. It also includes metadata, Error Level Analysis (ELA), and noise-related indicators. These are forensic signals, not independently conclusive findings.
 
 ## Evaluation and calibration
 
@@ -142,7 +142,7 @@ Copy and populate `backend/data/audio_eval/manifest.example.csv`. The generated 
 
 ## Operational guidance
 
-- The first scan may take longer while model weights are downloaded and initialized.
+- The first scan may take longer while model weights are downloaded and initialized. Model 4's VideoMAE weights are approximately 345 MB.
 - Video duration, resolution, frame rate, and available hardware all affect analysis time.
 - Do not expose the development server directly to the public internet.
 - Uploads, temporary files, reports, and model caches may contain sensitive material. Apply retention and access-control policies appropriate to your environment.

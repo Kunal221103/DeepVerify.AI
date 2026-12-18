@@ -51,8 +51,8 @@ def health():
         "status": "healthy",
         "service": "DeepVerify AI",
         "models": {
-            "video_model_2": get_second_model_status(),
-            "video_model_3": get_sdxl_model_status(),
+            "image_model_2": get_second_model_status(),
+            "image_model_3": get_sdxl_model_status(),
             "video_model_4": get_fourth_model_status(),
         },
     }

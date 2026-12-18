@@ -2,7 +2,6 @@
 
 import torch
 
-from ai.fourth_detector import predict_fourth, predict_fourth_batch
 from ai.second_detector import predict_second, predict_second_batch
 from ai.sdxl_detector import predict_sdxl, predict_sdxl_batch
 from ai.video_ensemble import combine_visual_scores
@@ -85,7 +84,11 @@ def _predict_in_chunks(paths, batch_predict, single_predict, model_name):
 
 
 def analyze_sampled_frames(frame_paths):
-    """Run each visual model in small batches and combine its frame scores."""
+    """Run the image-level detectors and combine their frame-level scores.
+
+    Model 4 is a temporal video classifier and is evaluated once over the clip
+    by ``models.video_detector.detect_video``.
+    """
     paths = list(frame_paths)
     if not paths:
         return []
@@ -96,33 +99,17 @@ def analyze_sampled_frames(frame_paths):
     model3_results = _predict_in_chunks(
         paths, predict_sdxl_batch, predict_sdxl, "Model 3"
     )
-    model4_results = _predict_in_chunks(
-        paths, predict_fourth_batch, predict_fourth, "Model 4"
-    )
-
     frame_results = []
-    for model2, model3, model4 in zip(
-        model2_results, model3_results, model4_results
-    ):
+    for model2, model3 in zip(model2_results, model3_results):
         model2_fake = _fake_probability(model2)
         model3_fake = _fake_probability(model3)
-        model4_fake = _fake_probability(model4)
         ensemble = combine_visual_scores(
             model2_fake,
             model3_fake,
-            model4_fake,
         )
         frame_results.append({
             "model_2_fake": round(model2_fake, 2) if model2_fake is not None else None,
             "model_3_fake": round(model3_fake, 2) if model3_fake is not None else None,
-            "model_4_fake": round(model4_fake, 2) if model4_fake is not None else None,
-            "model_4_weight": round(ensemble["model4_weight"], 3),
-            "model_4_consensus_gap": (
-                round(ensemble["model4_consensus_gap"], 2)
-                if ensemble["model4_consensus_gap"] is not None
-                else None
-            ),
-            "model_4_status": ensemble["model4_status"],
             "frame_fake_probability": (
                 round(ensemble["fake_probability"], 2)
                 if ensemble["fake_probability"] is not None

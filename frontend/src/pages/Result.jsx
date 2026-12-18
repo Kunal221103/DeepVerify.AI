@@ -280,18 +280,22 @@ export default function Result() {
     // BASIC VALUES
     // ==========================================================
 
-    const verdict =
-        normalizeVerdict(
-            result.verdict
-        );
-
-
     const media =
         String(
             result.media ||
             result.media_type ||
             "unknown"
         ).toLowerCase();
+
+    const rawVerdict = normalizeVerdict(result.verdict);
+    const legacyVideoResult = media === "video"
+        && result.video
+        && !result.video.assessment_status;
+    const legacyModelDisagreement =
+        ["excluded_outlier", "excluded_as_outlier"].includes(
+            result.video?.model_scores?.model_4_status
+        );
+    const verdict = legacyVideoResult ? "SUSPICIOUS" : rawVerdict;
 
 
     const confidenceValue = result.confidence ?? result.score;
@@ -305,25 +309,66 @@ export default function Result() {
             ? confidenceNumber.toFixed(2)
             : "--";
 
+    const evidenceStatus = result.evidence_status || (
+        legacyModelDisagreement
+            ? "conflicting"
+            : legacyVideoResult
+                ? "legacy_video"
+                : "unknown"
+    );
+    const requiresReview = [
+        "conflicting",
+        "inconclusive",
+        "disagreement",
+        "limited_single_model",
+        "limited_audio",
+        "unavailable",
+        "legacy_video",
+    ].includes(evidenceStatus) || verdict === "SUSPICIOUS" || verdict === "UNKNOWN";
+    const evidenceStatusLabel = requiresReview
+        ? evidenceStatus === "inconclusive"
+            ? "Inconclusive"
+            : evidenceStatus === "limited_single_model"
+                ? "Limited evidence"
+                : evidenceStatus === "legacy_video"
+                    ? "Rescan recommended"
+                : ["conflicting", "disagreement"].includes(evidenceStatus)
+                    ? "Conflicting signals"
+                    : "Review recommended"
+        : "Model score";
+    const evidenceMessage = result.evidence_message || (
+        legacyVideoResult
+            ? "This saved scan used still-image classifiers on video frames. Rescan the clip to use the video-specific analysis path."
+            : "Classifier scores are uncalibrated. Review the individual evidence signals before making a decision."
+    );
+    const audioAvailable = result.audio?.assessment_status !== "unavailable";
 
-    const realNumber = result.real_probability == null || result.real_probability === ""
-        ? Number.NaN
-        : Number(result.real_probability);
+
+    const legacyModel4Fake = legacyVideoResult
+        ? Number(result.video?.model_scores?.model_4_fake_probability)
+        : Number.NaN;
+    const realNumber = Number.isFinite(legacyModel4Fake)
+        ? 100 - legacyModel4Fake
+        : result.real_probability == null || result.real_probability === ""
+            ? Number.NaN
+            : Number(result.real_probability);
 
 
-    const fakeNumber = result.fake_probability == null || result.fake_probability === ""
-        ? Number.NaN
-        : Number(result.fake_probability);
+    const fakeNumber = Number.isFinite(legacyModel4Fake)
+        ? legacyModel4Fake
+        : result.fake_probability == null || result.fake_probability === ""
+            ? Number.NaN
+            : Number(result.fake_probability);
 
 
     const realProbability =
-        Number.isFinite(realNumber)
+        !["inconclusive", "unavailable"].includes(evidenceStatus) && Number.isFinite(realNumber)
             ? realNumber.toFixed(2)
             : "--";
 
 
     const fakeProbability =
-        Number.isFinite(fakeNumber)
+        !["inconclusive", "unavailable"].includes(evidenceStatus) && Number.isFinite(fakeNumber)
             ? fakeNumber.toFixed(2)
             : "--";
 
@@ -353,7 +398,7 @@ export default function Result() {
             title: "AUTHENTIC",
 
             description:
-                "No strong synthetic evidence was detected.",
+                "Available models leaned toward authentic media; this score does not prove authenticity.",
 
             color:
                 "text-emerald-400",
@@ -377,7 +422,7 @@ export default function Result() {
             title: "DEEPFAKE",
 
             description:
-                "Strong synthetic or manipulated evidence was detected.",
+                "Available models found strong synthetic signals; this score does not confirm manipulation.",
 
             color:
                 "text-rose-400",
@@ -653,7 +698,7 @@ export default function Result() {
 
                             <StatusPill
                                 label="Analysis"
-                                value="Complete"
+                                value={requiresReview ? "Needs review" : "Complete"}
                             />
 
                             {reportId && (
@@ -677,9 +722,7 @@ export default function Result() {
 
                             <p className="text-xs leading-5 text-slate-500">
 
-                                AI detection is probabilistic. Interpret the
-                                final verdict together with the individual
-                                evidence signals below.
+                                {evidenceMessage}
 
                             </p>
 
@@ -692,11 +735,16 @@ export default function Result() {
 
                     <div className="border-t border-white/10 bg-slate-950/30 p-7 sm:p-9 lg:border-l lg:border-t-0">
 
-                        <p className="text-[11px] font-bold uppercase tracking-[0.2em] text-slate-500">
-                            Overall Confidence
+                        <p className="text-xs font-bold uppercase tracking-[0.16em] text-slate-500">
+                            {evidenceStatusLabel}
                         </p>
 
 
+                        {requiresReview ? (
+                            <p className="mt-4 text-2xl font-bold text-amber-300">
+                                Review needed
+                            </p>
+                        ) : (
                         <div className="mt-4 flex items-end gap-1">
 
                             <span className="text-6xl font-black tabular-nums tracking-tight">
@@ -708,9 +756,10 @@ export default function Result() {
                             </span>
 
                         </div>
+                        )}
 
 
-                        <div className="mt-6">
+                        {!requiresReview && <div className="mt-6">
 
                             <div className="flex items-center justify-between text-[11px] text-slate-600">
 
@@ -738,12 +787,11 @@ export default function Result() {
 
                             </div>
 
-                        </div>
+                        </div>}
 
 
-                        <p className="mt-5 text-xs leading-5 text-slate-500">
-                            Confidence represents the strength of the available
-                            model evidence, not absolute certainty.
+                        <p className="mt-5 text-sm leading-6 text-slate-400">
+                            Percentages are model scores, not calibrated probabilities or proof of authenticity.
                         </p>
 
                     </div>
@@ -765,9 +813,9 @@ export default function Result() {
                             size={20}
                         />
                     }
-                    title="Authentic Evidence"
+                    title="Real-side model score"
                     value={realProbability}
-                    description="Evidence consistent with authentic media."
+                    description="Direction of model evidence for authentic media; not a calibrated probability."
                     type="real"
                 />
 
@@ -778,9 +826,9 @@ export default function Result() {
                             size={20}
                         />
                     }
-                    title="Synthetic Evidence"
+                    title="Synthetic-side model score"
                     value={fakeProbability}
-                    description="Evidence consistent with generated or manipulated media."
+                    description="Direction of model evidence for generated or manipulated media; not a calibrated probability."
                     type="fake"
                 />
 
@@ -841,7 +889,7 @@ export default function Result() {
                         />
                     }
                     label="Status"
-                    value="Analysis Complete"
+                    value={requiresReview ? "Needs Review" : "Analysis Complete"}
                 />
 
             </section>
@@ -896,28 +944,19 @@ export default function Result() {
                         />
                     }
                     title="Video Analysis"
-                    subtitle="Visual evidence extracted from sampled video frames."
+                    subtitle="Video evidence from the two frame detectors, with sampled and analyzed frame counts shown below."
                 >
 
                     <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
 
                         <Metric
-                            label="Visual Authenticity"
-                            value={percent(
-                                result.video.face_score
-                            )}
-                        />
-
-                        <Metric
-                            label="Fake Probability"
-                            value={percent(
-                                result.video.fake_probability
-                            )}
+                            label="Combined video fake-side score"
+                            value={percent(result.video.fake_probability)}
                             danger
                         />
 
                         <Metric
-                            label="Frames Analyzed"
+                            label="Frames analyzed"
                             value={
                                 result.video.frames_analyzed ??
                                 "--"
@@ -925,11 +964,15 @@ export default function Result() {
                         />
 
                         <Metric
-                            label="Fake Frame Ratio"
-                            value={percent(
-                                result.video.fake_frame_ratio
-                            )}
-                            danger
+                            label="Source frames sampled"
+                            value={result.video.frames_sampled ?? "--"}
+                        />
+
+                        <Metric
+                            label="Video model status"
+                            value={result.video.assessment_status === "complete"
+                                ? "Available"
+                                : "Needs review"}
                         />
 
                     </div>
@@ -949,55 +992,40 @@ export default function Result() {
                         className="text-blue-400"
                     />
 
-                    <h3 className="font-semibold text-slate-200">
-                        Visual Model Evidence
+                        <h3 className="font-semibold text-slate-200">
+                        Video Model Evidence
                     </h3>
 
                 </div>
 
                 <p className="mt-1 text-sm text-slate-500">
-                    Video-specific detection models analyzing
-                    sampled frames.
+                    Video Detector Model 1 and Video Detector Model 2 analyze sampled video frames.
                 </p>
 
             </div>
 
             <span className="hidden rounded-full border border-blue-500/20 bg-blue-500/5 px-3 py-1 text-[10px] font-semibold uppercase tracking-wider text-blue-400 sm:block">
-                3 Models
+                Video-specific
             </span>
 
         </div>
 
 
-        <div className="mt-5 grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+        <div className="mt-5 grid gap-4 lg:grid-cols-2">
+
+            <VideoModelCard
+                number="01"
+                title="Video Detector Model 1"
+                value={result.video.model_scores.model_2_fake_probability}
+                primary
+                note="Frame-averaged score from sampled video frames"
+            />
 
             <VideoModelCard
                 number="02"
-                title="Model 2"
-                value={
-                    result.video.model_scores
-                        .model_2_fake_probability
-                }
-            />
-
-            <VideoModelCard
-                number="03"
-                title="Model 3"
-                value={
-                    result.video.model_scores
-                        .model_3_fake_probability
-                }
-                primary
-            />
-
-            <VideoModelCard
-                number="04"
-                title="DFDC-trained ViT"
-                value={
-                    result.video.model_scores
-                        .model_4_fake_probability
-                }
-                note={model4Note(result.video.model_scores)}
+                title="Video Detector Model 2"
+                value={result.video.model_scores.model_3_fake_probability}
+                note="Frame-averaged score from sampled video frames"
             />
 
         </div>
@@ -1015,7 +1043,7 @@ export default function Result() {
                 VIDEO AGGREGATION
             ================================================== */}
 
-            {result.video?.aggregation && (
+            {result.video?.aggregation && !legacyVideoResult && (
 
                 <Section
                     icon={
@@ -1073,31 +1101,33 @@ export default function Result() {
                     <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
 
                         <Metric
-                            label="Voice Score"
-                            value={percent(
+                            label="Voice model score"
+                            value={audioAvailable ? percent(
                                 result.audio.voice_score
-                            )}
+                            ) : "--"}
                         />
 
                         <Metric
-                            label="Real Probability"
-                            value={percent(
+                            label="Real-side model score"
+                            value={audioAvailable ? percent(
                                 result.audio.real_probability
-                            )}
+                            ) : "--"}
                         />
 
                         <Metric
-                            label="Fake Probability"
-                            value={percent(
+                            label="Synthetic-side model score"
+                            value={audioAvailable ? percent(
                                 result.audio.fake_probability
-                            )}
+                            ) : "--"}
                             danger
                         />
 
                         <Metric
                             label="Duration"
                             value={
-                                result.audio.duration !== undefined
+                                !audioAvailable
+                                    ? "No audio track"
+                                    : result.audio.duration !== undefined
                                     ? `${result.audio.duration} sec`
                                     : "--"
                             }
@@ -1106,14 +1136,20 @@ export default function Result() {
                     </div>
 
 
-                    <AudioEvidenceBar
+                    {audioAvailable && <AudioEvidenceBar
                         real={
                             result.audio.real_probability
                         }
                         fake={
                             result.audio.fake_probability
                         }
-                    />
+                    />}
+
+                    {!audioAvailable && (
+                        <p className="mt-4 rounded-xl border border-amber-500/20 bg-amber-500/5 p-4 text-sm leading-6 text-amber-200">
+                            Audio analysis was unavailable for this video. The video model supplied the visual score.
+                        </p>
+                    )}
 
 
                     {result.audio.segment_predictions?.length > 0 && (
@@ -1145,13 +1181,15 @@ export default function Result() {
                             />
                         }
                         title="Multimodal Analysis"
-                        subtitle="Combined visual and audio evidence."
+                        subtitle={audioAvailable
+                            ? "Combined video-specific and audio evidence."
+                            : "Audio was unavailable; this result uses video evidence only."}
                     >
 
                         <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
 
                             <Metric
-                                label="Visual Fake Evidence"
+                                label="Video model score"
                                 value={percent(
                                     result.ensemble
                                         .visual_fake_probability
@@ -1160,11 +1198,11 @@ export default function Result() {
                             />
 
                             <Metric
-                                label="Audio Fake Evidence"
-                                value={percent(
+                                label="Audio model score"
+                                value={audioAvailable ? percent(
                                     result.ensemble
                                         .audio_fake_probability
-                                )}
+                                ) : "--"}
                                 danger
                             />
 
@@ -1173,9 +1211,11 @@ export default function Result() {
                                 value={
                                     result.ensemble
                                         .visual_weight !== undefined
-                                        ? `${Number(
+                                        ? `${(
+                                            Number(
                                             result.ensemble.visual_weight
-                                        ) * 100}%`
+                                            ) * 100
+                                        ).toFixed(1)}%`
                                         : "--"
                                 }
                             />
@@ -1185,9 +1225,11 @@ export default function Result() {
                                 value={
                                     result.ensemble
                                         .audio_weight !== undefined
-                                        ? `${Number(
+                                        ? `${(
+                                            Number(
                                             result.ensemble.audio_weight
-                                        ) * 100}%`
+                                            ) * 100
+                                        ).toFixed(1)}%`
                                         : "--"
                                 }
                             />
@@ -1211,21 +1253,14 @@ export default function Result() {
                             size={18}
                         />
                     }
-                    title="Lip-Sync Analysis"
-                    subtitle="Analysis of mouth movement consistency within the video."
+                    title="Mouth Motion Diagnostics"
+                    subtitle="A sampled motion signal for review; this does not verify that speech matches the video."
                 >
 
                     <div className="grid gap-4 md:grid-cols-3">
 
                         <Metric
-                            label="Lip-Sync Score"
-                            value={percent(
-                                result.lipsync.lipsync_score
-                            )}
-                        />
-
-                        <Metric
-                            label="Frames Analyzed"
+                            label="Frames sampled"
                             value={
                                 result.lipsync.frames_analyzed ??
                                 "--"
@@ -1233,7 +1268,14 @@ export default function Result() {
                         />
 
                         <Metric
-                            label="Mouth Motion"
+                            label="Sampling rate"
+                            value={result.lipsync.sampled_fps != null
+                                ? `${result.lipsync.sampled_fps} fps`
+                                : "--"}
+                        />
+
+                        <Metric
+                            label="Mouth motion variation"
                             value={
                                 result.lipsync.mouth_motion ??
                                 "--"
@@ -1713,11 +1755,11 @@ function AudioEvidenceBar({
             <div className="mt-3 flex justify-between text-xs">
 
                 <span className="text-emerald-400">
-                    Real {realValue.toFixed(2)}%
+                    Real-side {realValue.toFixed(2)}%
                 </span>
 
                 <span className="text-rose-400">
-                    Fake {fakeValue.toFixed(2)}%
+                    Synthetic-side {fakeValue.toFixed(2)}%
                 </span>
 
             </div>
@@ -1968,15 +2010,15 @@ function VideoModelCard({
                     }
                 </span>
 
-                <span className="mb-1 text-sm text-slate-600">
+                {hasValue && <span className="mb-1 text-sm text-slate-600">
                     %
-                </span>
+                </span>}
 
             </div>
 
 
             <p className="mt-1 text-xs text-slate-500">
-                Synthetic evidence
+                Uncalibrated fake-side score
             </p>
 
 
@@ -2003,13 +2045,13 @@ function VideoModelCard({
 
             {/* FOOTER */}
 
-            <div className="mt-3 flex items-center justify-between">
+            <div className="mt-3 flex flex-col items-start gap-1.5">
 
-                <span className="text-[10px] uppercase tracking-wider text-slate-600">
-                    Fake probability
+                <span className="text-xs uppercase tracking-wider text-slate-400">
+                    Fake-side model score
                 </span>
 
-                <span className="text-[10px] font-medium text-slate-500">
+                <span className="text-xs leading-5 text-slate-400">
                     {note}
                 </span>
 
@@ -2019,22 +2061,6 @@ function VideoModelCard({
     );
 }
 
-
-function model4Note(modelScores = {}) {
-    if (modelScores.model_4_fake_probability == null) {
-        return "No Model 4 score was returned for this scan";
-    }
-
-    if (modelScores.model_4_status === "excluded_as_outlier") {
-        return `Available, but excluded as an outlier on all ${modelScores.model_4_available_frames ?? "analyzed"} sampled frames · uncalibrated`;
-    }
-
-    if (modelScores.model_4_available_frames == null) {
-        return "Supporting score available · calibration not established";
-    }
-
-    return `${modelScores.model_4_used_frames ?? 0}/${modelScores.model_4_available_frames} frames contributed · ${modelScores.model_4_downweighted_frames ?? 0} downweighted · ${modelScores.model_4_outlier_frames ?? 0} excluded · uncalibrated`;
-}
 
 
 // ============================================================
@@ -2226,7 +2252,7 @@ function Metric({
 
         <div className="rounded-2xl border border-slate-800 bg-slate-950/70 p-5 transition hover:border-slate-700">
 
-            <p className="text-[10px] font-semibold uppercase tracking-[0.16em] text-slate-600">
+            <p className="text-xs font-semibold uppercase tracking-[0.12em] text-slate-500">
                 {label}
             </p>
 
@@ -2262,7 +2288,7 @@ function InfoCard({
 
         <div className="rounded-2xl border border-slate-800 bg-slate-950/70 p-4">
 
-            <p className="text-[10px] font-semibold uppercase tracking-[0.16em] text-slate-600">
+            <p className="text-xs font-semibold uppercase tracking-[0.12em] text-slate-500">
                 {label}
             </p>
 
@@ -2299,7 +2325,7 @@ function QuickMetric({
 
                 <div className="min-w-0">
 
-                    <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-600">
+                    <p className="text-xs font-semibold uppercase tracking-wider text-slate-500">
                         {label}
                     </p>
 
@@ -2329,7 +2355,7 @@ function StatusPill({
 
         <div className="rounded-lg border border-white/10 bg-slate-950/40 px-3 py-1.5">
 
-            <span className="text-[10px] uppercase tracking-wider text-slate-600">
+            <span className="text-xs uppercase tracking-wider text-slate-400">
                 {label}
             </span>
 

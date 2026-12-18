@@ -73,7 +73,7 @@ def predict(audio_path):
     segments = load_audio_segments(
         audio_path,
         segment_seconds=5.0,
-        hop_seconds=2.5
+        hop_seconds=5.0
     )
 
     if not segments:

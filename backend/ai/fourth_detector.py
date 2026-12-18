@@ -1,159 +1,187 @@
-"""Lazy DFDC-trained visual detector for frame-level video analysis.
-
-This remains a supporting signal: the checkpoint is a frame classifier, not a
-temporal video model, and its reported test metrics are not a substitute for a
-benchmark on this application's own videos.
-"""
+"""Lazy temporal VideoMAE detector used as a supporting video signal."""
 
 import logging
+from contextlib import ExitStack
+from threading import Event, Lock
 
 import torch
 from PIL import Image
-from transformers import AutoImageProcessor, AutoModelForImageClassification
-from ai.image_batch import predict_image_classification_batch
+from transformers import VideoMAEForVideoClassification, VideoMAEImageProcessor
 
 
 LOGGER = logging.getLogger(__name__)
-MODEL_NAME = "Adieee5/deepfake-detection-ViT-CrossTraining"
-MODEL_REVISION = "344e8ad0f7cd9830f6ef3de34a06c17f7be0261b"
+MODEL_NAME = "eftt/VideoMae-ffc23-deepfake-detector"
+MODEL_REVISION = "b18f2a0efed416f4a3f432a0a1a08ca8839fd2b7"
 DEVICE = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-# The pinned model card lists its classes in this order. Some exported
-# checkpoints lose id2label metadata and fall back to LABEL_0 / LABEL_1.
-FALLBACK_ID2LABEL = {0: "Deepfake", 1: "Real"}
+NUM_FRAMES = 16
+MIN_UNIQUE_FRAMES = 8
 
 _processor = None
 _model = None
 _load_attempted = False
 _load_error = None
+_fake_index = None
+_load_lock = Lock()
+_load_complete = Event()
 
 
-def _labels_are_usable(id2label, num_labels):
-    labels = [str(label).lower() for label in id2label.values()]
-    has_fake_label = any(
-        term in label
-        for label in labels
-        for term in ("fake", "deepfake", "synthetic")
-    )
-    has_real_label = any(
-        term in label
-        for label in labels
-        for term in ("real", "authentic", "genuine")
-    )
-    return len(id2label) == num_labels and has_fake_label and has_real_label
-
-
-def _set_semantic_labels(model):
-    config = model.config
+def _resolve_fake_index(model):
+    """Require an explicit real/fake class mapping from the pinned checkpoint."""
     id2label = {
-        int(index): str(label)
-        for index, label in config.id2label.items()
+        int(index): str(label).lower().strip()
+        for index, label in model.config.id2label.items()
     }
-    if _labels_are_usable(id2label, config.num_labels):
-        config.id2label = id2label
-        return
-
-    label2id = getattr(config, "label2id", {}) or {}
-    reversed_labels = {}
-    for label, index in label2id.items():
-        try:
-            reversed_labels[int(index)] = str(label)
-        except (TypeError, ValueError):
-            continue
-
-    if _labels_are_usable(reversed_labels, config.num_labels):
-        config.id2label = reversed_labels
-        config.label2id = {
-            label: index for index, label in reversed_labels.items()
-        }
-        return
-
-    if config.num_labels == len(FALLBACK_ID2LABEL):
-        config.id2label = FALLBACK_ID2LABEL.copy()
-        config.label2id = {
-            label: index
-            for index, label in config.id2label.items()
-        }
-        LOGGER.warning(
-            "Model 4 checkpoint has generic class labels; applying the "
-            "documented Deepfake/Real order for the pinned revision"
-        )
-        return
-
-    raise ValueError(
-        "Model 4 checkpoint does not provide a usable binary class mapping"
-    )
+    fake_indices = [
+        index for index, label in id2label.items()
+        if any(term in label for term in ("fake", "deepfake", "synthetic"))
+    ]
+    real_indices = [
+        index for index, label in id2label.items()
+        if any(term in label for term in ("real", "authentic", "genuine"))
+    ]
+    if len(fake_indices) != 1 or len(real_indices) != 1:
+        raise ValueError("VideoMAE checkpoint has no unambiguous real/fake labels")
+    if fake_indices[0] == real_indices[0]:
+        raise ValueError("VideoMAE real and fake labels map to the same class")
+    return fake_indices[0]
 
 
 def _load_model():
-    """Load once, without preventing video scans when the optional model fails."""
-    global _processor, _model, _load_attempted, _load_error
+    """Load the optional video model once, without blocking baseline scans."""
+    global _processor, _model, _load_attempted, _load_error, _fake_index
     if _load_attempted:
+        _load_complete.wait()
         return _processor, _model
 
-    _load_attempted = True
-    try:
-        LOGGER.info("Loading fourth video detector (%s)", MODEL_NAME)
-        _processor = AutoImageProcessor.from_pretrained(
-            MODEL_NAME,
-            revision=MODEL_REVISION,
-        )
-        _model = AutoModelForImageClassification.from_pretrained(
-            MODEL_NAME,
-            revision=MODEL_REVISION,
-        )
+    with _load_lock:
+        if _load_attempted:
+            _load_complete.wait()
+            return _processor, _model
 
-        _set_semantic_labels(_model)
-        _model.to(DEVICE)
-        _model.eval()
-        _load_error = None
-        LOGGER.info("Fourth video detector ready on %s", DEVICE)
-    except Exception as exc:
-        # This detector is an enhancement. Preserve existing scan capability if
-        # its initial model download or initialization is unavailable.
-        _load_error = str(exc)
-        LOGGER.exception("Fourth video detector unavailable")
-        _processor = None
-        _model = None
+        _load_attempted = True
+        try:
+            LOGGER.info("Loading temporal video detector (%s)", MODEL_NAME)
+            _processor = VideoMAEImageProcessor.from_pretrained(
+                MODEL_NAME,
+                revision=MODEL_REVISION,
+            )
+            _model = VideoMAEForVideoClassification.from_pretrained(
+                MODEL_NAME,
+                revision=MODEL_REVISION,
+            )
+            _fake_index = _resolve_fake_index(_model)
+            configured_frames = int(
+                getattr(_model.config, "num_frames", NUM_FRAMES)
+            )
+            if configured_frames != NUM_FRAMES:
+                raise ValueError(
+                    f"Expected {NUM_FRAMES} frames, checkpoint expects "
+                    f"{configured_frames}"
+                )
+            _model.to(DEVICE)
+            _model.eval()
+            _load_error = None
+            LOGGER.info("Temporal video detector ready on %s", DEVICE)
+        except Exception as exc:
+            _load_error = str(exc)
+            LOGGER.exception("Temporal video detector unavailable")
+            _processor = None
+            _model = None
+            _fake_index = None
+        finally:
+            _load_complete.set()
     return _processor, _model
 
 
 def get_fourth_model_status():
+    status = {
+        "model": MODEL_NAME,
+        "revision": MODEL_REVISION,
+        "architecture": "VideoMAE",
+        "task": "temporal_video_classification",
+        "frames_per_clip": NUM_FRAMES,
+    }
     if not _load_attempted:
-        return {"state": "not_loaded", "model": MODEL_NAME}
-    if _model is None:
-        return {"state": "unavailable", "model": MODEL_NAME}
-    return {"state": "ready", "model": MODEL_NAME}
+        status["state"] = "not_loaded"
+    elif not _load_complete.is_set():
+        status["state"] = "loading"
+    elif _model is None:
+        status["state"] = "unavailable"
+    else:
+        status["state"] = "ready"
+    return status
 
 
-def predict_fourth(image_path):
-    """Return class predictions, or None when the optional model is unavailable."""
-    processor, model = _load_model()
-    if processor is None or model is None:
-        return None
-
-    with Image.open(image_path) as source:
-        image = source.convert("RGB")
-    inputs = processor(images=image, return_tensors="pt")
-    inputs = {key: value.to(DEVICE) for key, value in inputs.items()}
-    with torch.no_grad():
-        probabilities = torch.softmax(model(**inputs).logits, dim=-1)[0]
-
-    labels = model.config.id2label
+def _sample_indices(frame_count):
+    if frame_count <= 1:
+        return [0] * NUM_FRAMES
     return [
-        {"label": labels[index], "confidence": round(float(probability) * 100, 2)}
-        for index, probability in enumerate(probabilities)
+        round(index * (frame_count - 1) / (NUM_FRAMES - 1))
+        for index in range(NUM_FRAMES)
     ]
 
 
-def predict_fourth_batch(image_paths, batch_size=4):
+def predict_fourth_video(frame_paths):
+    """Return one temporal fake probability for a sampled video clip.
+
+    Clips with fewer than eight distinct frames are skipped because repeating
+    a handful of stills would not provide a meaningful temporal signal.
+    """
+    paths = list(frame_paths)
+    if len(paths) < MIN_UNIQUE_FRAMES:
+        return {
+            "fake_probability": None,
+            "status": "insufficient_frames",
+            "frames_analyzed": 0,
+            "unique_frames": len(paths),
+        }
+
     processor, model = _load_model()
     if processor is None or model is None:
-        return [None] * len(image_paths)
+        return {
+            "fake_probability": None,
+            "status": "unavailable",
+            "frames_analyzed": 0,
+            "unique_frames": 0,
+        }
 
-    return predict_image_classification_batch(
-        image_paths,
-        processor,
-        model,
-        DEVICE,
-        batch_size=batch_size,
-    )
+    indices = _sample_indices(len(paths))
+    unique_indices = sorted(set(indices))
+    try:
+        with ExitStack() as stack:
+            images_by_index = {}
+            for index in unique_indices:
+                source = stack.enter_context(Image.open(paths[index]))
+                image = source.convert("RGB")
+                stack.callback(image.close)
+                images_by_index[index] = image
+
+            clip = [images_by_index[index] for index in indices]
+            inputs = processor(clip, return_tensors="pt")
+            inputs = {
+                key: value.to(DEVICE)
+                for key, value in inputs.items()
+            }
+            with torch.inference_mode():
+                if DEVICE.type == "cuda":
+                    with torch.autocast("cuda", dtype=torch.float16):
+                        logits = model(**inputs).logits[0].float()
+                else:
+                    logits = model(**inputs).logits[0]
+                probability = torch.softmax(logits, dim=-1)[_fake_index].item()
+
+        return {
+            "fake_probability": max(0.0, min(1.0, float(probability))),
+            "status": "ready",
+            "frames_analyzed": NUM_FRAMES,
+            "unique_frames": len(unique_indices),
+        }
+    except Exception as exc:
+        LOGGER.exception("Temporal video inference failed")
+        return {
+            "fake_probability": None,
+            "status": "inference_error",
+            "frames_analyzed": 0,
+            "unique_frames": len(unique_indices),
+            "error": str(exc),
+        }

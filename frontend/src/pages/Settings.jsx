@@ -18,13 +18,15 @@ export default function Settings() {
     const model4State = health?.models?.video_model_4?.state;
     const model4Value = loading
         ? "Checking"
-        : model4State === "ready"
-            ? "Ready"
-            : model4State === "unavailable"
-                ? "Unavailable"
-                : model4State === "not_loaded"
-                    ? "Loads on first video scan"
-                    : "Unknown";
+        : model4State === "loading"
+            ? "Loading"
+            : model4State === "ready"
+                ? "Ready"
+                : model4State === "unavailable"
+                    ? "Unavailable"
+                    : model4State === "not_loaded"
+                        ? "Loads on first video scan"
+                        : "Unknown";
 
     const backendUrl =
         import.meta.env.VITE_API_URL ||
@@ -128,7 +130,7 @@ export default function Settings() {
                         />
 
                         <SettingRow
-                            label="Model 4 status"
+                            label="Temporal video model"
                             value={model4Value}
                             active={model4State === "ready"}
                         />

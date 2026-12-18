@@ -1,7 +1,11 @@
+import logging
 import os
 
 from utils.extract_frames import extract_frames
 from utils.extract_audio import extract_audio
+
+
+LOGGER = logging.getLogger(__name__)
 
 
 class MediaProcessor:
@@ -36,10 +40,17 @@ class MediaProcessor:
                 max_frames=20,
             )
 
-            audio_path = extract_audio(filepath)
+            try:
+                audio_path = extract_audio(filepath)
+                audio_error = None
+            except Exception as exc:
+                LOGGER.warning("Video audio extraction unavailable: %s", exc)
+                audio_path = None
+                audio_error = "no_usable_audio_track"
 
             result["frames_folder"] = frame_folder
             result["audio_path"] = audio_path
+            result["audio_error"] = audio_error
             result["frame_info"] = frame_info
  
         elif media_type == "audio":

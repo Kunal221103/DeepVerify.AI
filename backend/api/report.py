@@ -1,4 +1,5 @@
 import os
+from pathlib import Path
 
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import FileResponse
@@ -10,7 +11,7 @@ router = APIRouter(
 )
 
 
-REPORT_DIR = "reports"
+REPORT_DIR = str(Path(__file__).resolve().parents[1] / "reports")
 
 os.makedirs(
     REPORT_DIR,

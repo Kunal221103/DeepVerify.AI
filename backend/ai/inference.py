@@ -1,3 +1,5 @@
+import logging
+
 import torch
 
 from ai.loader import load_model, DEVICE
@@ -5,6 +7,7 @@ from ai.preprocess import load_image
 
 
 processor, model = load_model()
+LOGGER = logging.getLogger(__name__)
 
 
 def predict(image_path):
@@ -36,12 +39,9 @@ def predict(image_path):
 
     labels = model.config.id2label
 
-    print("\n========== MODEL 1 DEBUG ==========")
-    print("Image:", image_path)
-    print("Device:", DEVICE)
-    print("Labels:", labels)
-    print("Logits:", outputs.logits[0].detach().cpu().tolist())
-    print("Probabilities:", probabilities.detach().cpu().tolist())
+    LOGGER.debug("Model 1 inference on %s using %s", image_path, DEVICE)
+    LOGGER.debug("Model 1 class labels: %s", labels)
+    LOGGER.debug("Model 1 logits: %s", outputs.logits[0].detach().cpu().tolist())
 
     raw_predictions = []
 
@@ -52,10 +52,6 @@ def predict(image_path):
 
         label = str(labels[index])
         confidence = float(probability) * 100
-
-        print(
-            f"Class {index}: {label} = {confidence:.4f}%"
-        )
 
         raw_predictions.append({
             "label": label,
@@ -82,17 +78,11 @@ def predict(image_path):
 
             ai_probability = confidence
 
-    print(
-        "Human probability:",
-        human_probability
+    LOGGER.debug(
+        "Model 1 image scores: human=%.2f%% synthetic=%.2f%%",
+        human_probability,
+        ai_probability,
     )
-
-    print(
-        "AI probability:",
-        ai_probability
-    )
-
-    print("===================================\n")
 
     if human_probability is None or ai_probability is None:
 

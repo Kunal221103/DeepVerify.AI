@@ -1,4 +1,5 @@
 import os
+from pathlib import Path
 from datetime import datetime
 
 from reportlab.lib import colors
@@ -20,7 +21,7 @@ from reportlab.platypus import (
 # REPORT DIRECTORY
 # ============================================================
 
-REPORT_DIR = "reports"
+REPORT_DIR = str(Path(__file__).resolve().parents[1] / "reports")
 os.makedirs(REPORT_DIR, exist_ok=True)
 
 
@@ -96,8 +97,8 @@ def verdict_description(verdict):
 
     if verdict == "AUTHENTIC":
         return (
-            "The analysis indicates a high probability that "
-            "the submitted media is authentic."
+            "The available models leaned toward authentic media. "
+            "This is an uncalibrated assessment, not proof."
         )
 
     if verdict == "SUSPICIOUS":
@@ -109,8 +110,9 @@ def verdict_description(verdict):
 
     if verdict == "DEEPFAKE":
         return (
-            "The analysis detected strong indicators associated "
-            "with manipulated or AI-generated media."
+            "The available models detected strong indicators associated "
+            "with manipulated or AI-generated media. This is an uncalibrated "
+            "assessment, not proof."
         )
 
     return (
@@ -442,6 +444,8 @@ def generate_report(
     )
 
     score = get_score(result)
+    assessment_inconclusive = result.get("evidence_status") == "inconclusive"
+    score_text = "Not available" if assessment_inconclusive else f"{score:.2f}%"
 
     verdict = result.get(
         "verdict",
@@ -455,6 +459,9 @@ def generate_report(
     fake_probability = result.get(
         "fake_probability"
     )
+    if assessment_inconclusive:
+        real_probability = None
+        fake_probability = None
 
     generated_at = datetime.now().strftime(
         "%d %B %Y • %I:%M %p"
@@ -597,8 +604,8 @@ def generate_report(
             ),
 
             Paragraph(
-                "<font size='8'>FINAL ANALYSIS SCORE</font><br/>"
-                f"<font size='25'><b>{score:.2f}%</b></font>",
+                "<font size='8'>MODEL SCORE</font><br/>"
+                f"<font size='20'><b>{score_text}</b></font>",
                 ParagraphStyle(
                     "ScoreHero",
                     fontName="Helvetica",
@@ -698,7 +705,7 @@ def generate_report(
 
         story.append(
             section_title(
-                "Probability Assessment"
+                "Model Score Assessment"
             )
         )
 
@@ -706,7 +713,7 @@ def generate_report(
             [[
 
                 Paragraph(
-                    "<font size='8'>REAL PROBABILITY</font><br/>"
+                    "<font size='8'>REAL-SIDE SCORE</font><br/>"
                     f"<font size='18'><b>"
                     f"{percentage(real_probability)}"
                     f"</b></font>",
@@ -718,7 +725,7 @@ def generate_report(
                 ),
 
                 Paragraph(
-                    "<font size='8'>FAKE PROBABILITY</font><br/>"
+                    "<font size='8'>SYNTHETIC-SIDE SCORE</font><br/>"
                     f"<font size='18'><b>"
                     f"{percentage(fake_probability)}"
                     f"</b></font>",
@@ -1117,22 +1124,37 @@ def generate_report(
         video_rows = [
 
             info_row(
-                "Face / Authenticity Score",
-                percentage(
-                    video.get("face_score")
-                )
-            ),
-
-            info_row(
-                "Fake Probability",
+                "Video model fake-side score",
                 percentage(
                     video.get("fake_probability")
+                    if video.get("assessment_status") == "complete"
+                    else None
                 )
             ),
 
             info_row(
-                "Frames Analyzed",
+                "Assessment status",
+                video.get("assessment_status", "not reported")
+            ),
+
+            info_row(
+                "Evidence status",
+                result.get("evidence_status", "not reported")
+            ),
+
+            info_row(
+                "Assessment note",
+                result.get("evidence_message") or video.get("assessment_message") or "--"
+            ),
+
+            info_row(
+                "Video-model frames evaluated",
                 video.get("frames_analyzed")
+            ),
+
+            info_row(
+                "Source frames sampled",
+                video.get("frames_sampled")
             ),
 
             info_row(
@@ -1140,6 +1162,16 @@ def generate_report(
                 video.get("model")
             )
         ]
+
+        model_scores = video.get("model_scores", {})
+        if model_scores.get("model_4_real_probability") is not None:
+            video_rows.insert(
+                1,
+                info_row(
+                    "Video model real-side score",
+                    percentage(model_scores.get("model_4_real_probability"))
+                )
+            )
 
         story.append(
             make_table(
@@ -1159,6 +1191,8 @@ def generate_report(
 
     if audio:
 
+        audio_available = audio.get("assessment_status") != "unavailable"
+
         story.append(
             section_title(
                 "Audio Analysis"
@@ -1170,34 +1204,40 @@ def generate_report(
             info_row(
                 "Voice Score",
                 percentage(
-                    audio.get("voice_score")
+                    audio.get("voice_score") if audio_available else None
                 )
             ),
 
             info_row(
-                "Real Probability",
+                "Real-side model score",
                 percentage(
-                    audio.get("real_probability")
+                    audio.get("real_probability") if audio_available else None
                 )
             ),
 
             info_row(
-                "Fake Probability",
+                "Synthetic-side model score",
                 percentage(
-                    audio.get("fake_probability")
+                    audio.get("fake_probability") if audio_available else None
                 )
             ),
 
             info_row(
                 "Duration",
                 (
-                    f"{audio.get('duration'):.2f} sec"
-                    if isinstance(
-                        audio.get("duration"),
-                        (int, float)
+                    "No audio track"
+                    if not audio_available
+                    else (
+                        f"{audio.get('duration'):.2f} sec"
+                        if isinstance(audio.get("duration"), (int, float))
+                        else audio.get("duration")
                     )
-                    else audio.get("duration")
                 )
+            ),
+
+            info_row(
+                "Assessment status",
+                audio.get("assessment_status", "complete")
             ),
 
             info_row(
@@ -1247,7 +1287,7 @@ def generate_report(
         )
 
     # ========================================================
-    # LIP-SYNC ANALYSIS
+    # MOUTH MOTION DIAGNOSTICS
     # ========================================================
 
     lipsync = result.get("lipsync")
@@ -1256,25 +1296,23 @@ def generate_report(
 
         story.append(
             section_title(
-                "Lip-Sync Analysis"
+                "Mouth Motion Diagnostics"
             )
         )
 
         lipsync_rows = [
 
             info_row(
-                "Lip-Sync Score",
-                percentage(
-                    lipsync.get(
-                        "lipsync_score"
-                    )
-                )
+                "Sampled frame count",
+                lipsync.get("frames_analyzed")
             ),
 
             info_row(
-                "Frames Analyzed",
-                lipsync.get(
-                    "frames_analyzed"
+                "Sampling rate",
+                (
+                    f"{lipsync.get('sampled_fps'):.2f} fps"
+                    if isinstance(lipsync.get("sampled_fps"), (int, float))
+                    else "--"
                 )
             ),
 
@@ -1319,7 +1357,8 @@ def generate_report(
                 "automated analysis based on AI models and "
                 "forensic signals. Results should be treated "
                 "as an assessment rather than absolute proof "
-                "of authenticity or manipulation.",
+                "of authenticity or manipulation. Model scores "
+                "are not calibrated probabilities.",
                 ParagraphStyle(
                     "Disclaimer",
                     fontName="Helvetica",
